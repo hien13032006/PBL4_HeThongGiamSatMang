@@ -1,5 +1,6 @@
 package com.pbl4.network_server.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -16,6 +17,12 @@ public class AlertThreshold {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    // Liên kết 1-1: Mỗi Admin có đúng 1 bộ cấu hình ngưỡng riêng
+    @OneToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "admin_id", unique = true)
+    @JsonIgnore
+    private Admin admin;
 
     // Warning
     private Double bwWarnPercent;

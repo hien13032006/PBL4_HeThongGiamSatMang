@@ -3,6 +3,7 @@ package com.pbl4.network_server.entity;
 import jakarta.persistence.*;
 import lombok.*;
 import java.time.LocalDateTime;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 @Entity
 @Table(name = "agents")
@@ -44,6 +45,11 @@ public class Agent {
     private Double maxSpeed;
 
     private String qualityStatus; // "NORMAL", "WARNING", "CRITICAL"
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "admin_id")
+    @JsonIgnore
+    private Admin admin;
 
     @PrePersist
     protected void onCreate() {

@@ -71,7 +71,6 @@ function updateWsStatusUI(isConnected) {
 
 
 function startClock() {
-    updateWsStatusUI(true); 
     
     setInterval(() => {
         const timeElem = document.getElementById('ws-live-time');
@@ -97,9 +96,10 @@ function connectWebSocket() {
     stompClient.connect({}, function () {
         updateWsStatusUI(true);
 
-        stompClient.subscribe('/topic/agents', function () {
+        stompClient.subscribe('/user/queue/agents', function () {
             fetchAgentDropdown();
         });
+
     }, function () {
         updateWsStatusUI(false);
         setTimeout(connectWebSocket, 5000);
@@ -266,7 +266,7 @@ async function performQuery() {
     if (!agentId || !startTimeVal || !endTimeVal) return;
 
     const startIso = startTimeVal + ":00";
-    const endIso = endTimeVal + ":00";
+    const endIso = endTimeVal + ":59";
 
     try {
         const res = await fetch(`/api/history?agentId=${encodeURIComponent(agentId)}&start=${encodeURIComponent(startIso)}&end=${encodeURIComponent(endIso)}`);

@@ -101,9 +101,7 @@ function updateWsStatusUI(isConnected) {
 }
 
 
-function startClock() {
-    updateWsStatusUI(true); 
-    
+function startClock() {   
     setInterval(() => {
         const timeElem = document.getElementById('ws-live-time');
         if (timeElem) {
@@ -315,7 +313,7 @@ function subscribeAgentTopic(agentId) {
         activeSubscription.unsubscribe();
     }
 
-    activeSubscription = stompClient.subscribe('/topic/metrics/' + agentId, function (output) {
+    activeSubscription = stompClient.subscribe('/user/queue/metrics/' + agentId, function (output) {
         const data = JSON.parse(output.body);
         pushMetricToCharts(data);
     });

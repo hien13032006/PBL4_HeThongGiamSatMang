@@ -19,6 +19,9 @@ public class MetricsMessageDto {
     // Định danh Agent
     private String agentId;
 
+    // Mã xác thực để gắn Agent với đúng Admin khi REGISTER
+    private String agentToken;
+
     // Thông tin metadata của Agent (chỉ dùng khi type = "REGISTER")
     private String hostname;
     private String ipAddress;

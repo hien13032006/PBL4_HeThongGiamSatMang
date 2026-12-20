@@ -39,6 +39,97 @@ body {
 }
 
 /* ==========================================================================
+   ĐĂNG NHẬP
+   ========================================================================== */
+.login-card {
+        background: #1e293b;
+        padding: 32px;
+        border-radius: 10px;
+        width: 340px;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    }
+.login-card h2 {
+    margin: 0 0 20px;
+    text-align: center;
+    color: #38bdf8;
+}
+.form-group { margin-bottom: 16px; }
+.form-group label { display: block; margin-bottom: 6px; font-size: 14px; }
+.form-group input {
+    width: 100%;
+    padding: 10px;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    background: #0f172a;
+    color: #f8fafc;
+    box-sizing: border-box;
+}
+button {
+    width: 100%;
+    padding: 10px;
+    background: #0284c7;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    font-size: 15px;
+    cursor: pointer;
+}
+button:hover { background: #0369a1; }
+.msg { font-size: 13px; text-align: center; margin-bottom: 12px; }
+.error { color: #f87171; }
+.logout { color: #4ade80; }
+.divider {
+    display: flex;
+    align-items: center;
+    text-align: center;
+    margin: 16px 0;
+    color: #64748b;
+    font-size: 13px;
+}
+.divider::before,
+.divider::after {
+    content: '';
+    flex: 1;
+    border-bottom: 1px solid #334155;
+}
+.divider span {
+    padding: 0 10px;
+}
+.btn-google {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    width: 100%;
+    padding: 10px;
+    background: #1e293b;
+    color: #e2e8f0;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 14px;
+    box-sizing: border-box;
+    transition: background 0.2s;
+}
+.btn-google:hover {
+    background: #334155;
+}
+.register-link {
+    text-align: center;
+    margin-top: 16px;
+    font-size: 13px;
+    color: #94a3b8;
+}
+.register-link a {
+    color: #38bdf8;
+    text-decoration: none;
+    font-weight: 600;
+}
+.register-link a:hover {
+    text-decoration: underline;
+}
+/* ==========================================================================
    SIDEBAR LAYOUT
    ========================================================================== */
 .sidebar {

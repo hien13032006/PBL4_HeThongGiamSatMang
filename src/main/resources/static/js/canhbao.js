@@ -1,8 +1,10 @@
+let stompClient = null;
 document.addEventListener('DOMContentLoaded', () => {
     initThemeToggle();
     startClock();
     fetchThresholdConfigs();
     fetchAlertLogs();
+    connectWebSocket();
 
     // Lắng nghe sự kiện submit form lưu cấu hình ngưỡng
     const thresholdForm = document.getElementById('threshold-form');
@@ -54,14 +56,37 @@ function updateWsStatusUI(isConnected) {
 
 // Cập nhật đồng hồ từng giây cho nhãn WebSocket
 function startClock() {
-    updateWsStatusUI(true); // Hiển thị mặc định trạng thái connected với nhãn WebSocket · TCP :9999
-    
     setInterval(() => {
         const timeElem = document.getElementById('ws-live-time');
         if (timeElem) {
             timeElem.innerText = new Date().toLocaleTimeString('vi-VN', { hour12: false });
         }
     }, 1000);
+}
+
+function connectWebSocket() {
+    updateWsStatusUI(false);
+
+    if (typeof SockJS === 'undefined' || typeof Stomp === 'undefined') {
+        console.warn("Chưa nạp thư viện SockJS/STOMP");
+        return;
+    }
+
+    const socket = new SockJS('/ws-network-monitor');
+    stompClient = Stomp.over(socket);
+    stompClient.debug = null;
+
+    stompClient.connect({}, function () {
+        updateWsStatusUI(true);
+
+        // Khi Agent của Admin này thay đổi trạng thái/chất lượng -> nạp lại log cảnh báo ngay
+        stompClient.subscribe('/user/queue/agents', function () {
+            fetchAlertLogs();
+        });
+    }, function () {
+        updateWsStatusUI(false);
+        setTimeout(connectWebSocket, 5000);
+    });
 }
 
 // 1. Nạp toàn bộ ngưỡng cấu hình từ REST API và đổ vào các ô input

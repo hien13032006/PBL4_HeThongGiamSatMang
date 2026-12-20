@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>Đăng ký Admin - NetWatch</title>
+    <link rel="stylesheet" href="css/style.css">
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, sans-serif;
+            background: #0f172a;
+            color: #e2e8f0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+        }
+        .token-box {
+            margin-top: 14px;
+            padding: 12px;
+            background: #0f172a;
+            border: 1px solid #38bdf8;
+            border-radius: 6px;
+            font-size: 13px;
+            word-break: break-all;
+            display: none;
+        }
+        .token-box strong {
+            color: #38bdf8;
+            display: block;
+            margin-bottom: 6px;
+        }
+        .back-link {
+            text-align: center;
+            margin-top: 16px;
+            font-size: 13px;
+            color: #94a3b8;
+        }
+        .back-link a {
+            color: #38bdf8;
+            text-decoration: none;
+            font-weight: 600;
+        }
+        .back-link a:hover {
+            text-decoration: underline;
+        }
+    </style>
+</head>
+<body>
+    <div class="login-card">
+        <h2>Đăng ký NetWatch Admin</h2>
+        <div id="status-msg" class="msg"></div>
+
+        <form id="register-form">
+            <div class="form-group">
+                <label for="fullName">Họ và tên</label>
+                <input type="text" id="fullName" name="fullName" placeholder="Ví dụ: Nguyễn Văn A" required autofocus>
+            </div>
+            <div class="form-group">
+                <label for="username">Tên đăng nhập</label>
+                <input type="text" id="username" name="username" required>
+            </div>
+            <div class="form-group">
+                <label for="password">Mật khẩu</label>
+                <input type="password" id="password" name="password" required minlength="6">
+            </div>
+            <button type="submit" id="submit-btn">Tạo tài khoản</button>
+        </form>
+
+        <div id="token-box" class="token-box">
+            <strong>Agent Token của bạn (hãy lưu lại):</strong>
+            <code id="agent-token-val"></code>
+        </div>
+
+        <p class="back-link">
+            Đã có tài khoản? <a href="login.html">Quay lại đăng nhập</a>
+        </p>
+    </div>
+
+    <script>
+        const form = document.getElementById('register-form');
+        const msgBox = document.getElementById('status-msg');
+        const tokenBox = document.getElementById('token-box');
+        const tokenVal = document.getElementById('agent-token-val');
+        const submitBtn = document.getElementById('submit-btn');
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            msgBox.className = 'msg';
+            msgBox.textContent = '';
+            tokenBox.style.display = 'none';
+            submitBtn.disabled = true;
+
+            const payload = {
+                fullName: document.getElementById('fullName').value.trim(),
+                username: document.getElementById('username').value.trim(),
+                password: document.getElementById('password').value
+            };
+
+            try {
+                const res = await fetch('/api/auth/register', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+
+                if (res.ok) {
+                    msgBox.textContent = data.message || 'Đăng ký thành công!';
+                    msgBox.classList.add('logout');
+                    if (data.agentToken) {
+                        tokenVal.textContent = data.agentToken;
+                        tokenBox.style.display = 'block';
+                    }
+                    form.reset();
+                } else {
+                    msgBox.textContent = data.error || 'Đăng ký thất bại!';
+                    msgBox.classList.add('error');
+                }
+            } catch (err) {
+                msgBox.textContent = 'Không thể kết nối tới server!';
+                msgBox.classList.add('error');
+            } finally {
+                submitBtn.disabled = false;
+            }
+        });
+    </script>
+</body>
+</html>

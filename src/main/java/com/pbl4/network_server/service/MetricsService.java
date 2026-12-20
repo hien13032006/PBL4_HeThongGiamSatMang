@@ -12,6 +12,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.pbl4.network_server.entity.Admin;
+import com.pbl4.network_server.repository.AdminRepository;
+
 
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -23,6 +26,9 @@ import java.util.concurrent.ConcurrentHashMap;
 public class MetricsService {
 
     private static final Logger log = LoggerFactory.getLogger(MetricsService.class);
+
+    @Autowired
+    private AdminRepository adminRepository;
 
     @Autowired
     private AgentRepository agentRepository;
@@ -55,6 +61,35 @@ public class MetricsService {
         return false;
     }
 
+    public void handleRegister(MetricsMessageDto dto) {
+    // 1. Xác thực token để tìm đúng Admin sở hữu Agent này
+        Admin owner = adminRepository.findByAgentToken(dto.getAgentToken())
+                .orElseThrow(() -> new SecurityException("Token không hợp lệ hoặc chưa được cấp quyền!"));
+
+        // 2. Lưu hoặc cập nhật Agent gắn với owner
+        Agent agent = agentRepository.findByMacAddress(dto.getMacAddress())
+                .orElseGet(() -> Agent.builder()
+                        .agentId(dto.getAgentId())
+                        .macAddress(dto.getMacAddress())
+                        .os(dto.getOs() != null ? dto.getOs() : "Unknown")
+                        .nicName(dto.getNicName())
+                        .qualityStatus("NORMAL")
+                        .build());
+
+        agent.setAdmin(owner);
+        agent.setHostname(dto.getHostname() != null ? dto.getHostname() : "Unknown");
+        agent.setIpAddress(dto.getIpAddress() != null ? dto.getIpAddress() : "127.0.0.1");
+        agent.setStatus("ONLINE");
+        agent.setLastSeen(LocalDateTime.now());
+        agentRepository.save(agent);
+
+        // 3. Đẩy thông báo real-time CHỈ tới đúng Admin sở hữu (và SUPER_ADMIN)
+        messagingTemplate.convertAndSendToUser(owner.getUsername(), "/queue/agents", agent);
+        messagingTemplate.convertAndSend("/topic/agents/super-admin", agent);
+    }
+
+
+
     @Transactional
     public void processAndSaveMetrics(MetricsMessageDto message) {
         if (message == null || message.getAgentId() == null) {
@@ -68,6 +103,12 @@ public class MetricsService {
         Agent agent;
         boolean isNewAgent = false;
         boolean statusChangedToOnline = false;
+
+        // Xác thực agentToken nếu có gửi kèm trong gói tin
+        Admin tokenOwner = null;
+        if (message.getAgentToken() != null && !message.getAgentToken().isBlank()) {
+            tokenOwner = adminRepository.findByAgentToken(message.getAgentToken()).orElse(null);
+        }
 
         Double rawMaxSpeedMbps = message.getMaxSpeed();
         if (rawMaxSpeedMbps == null && message.getMetrics() != null) {
@@ -86,6 +127,11 @@ public class MetricsService {
                 statusChangedToOnline = true;
             }
             agent.setLastSeen(LocalDateTime.now());
+
+            // Nếu gói tin có token hợp lệ thì cập nhật chủ sở hữu
+            if (tokenOwner != null) {
+                agent.setAdmin(tokenOwner);
+            }
 
             if ("REGISTER".equalsIgnoreCase(type)) {
                 if (message.getHostname() != null) agent.setHostname(message.getHostname());
@@ -113,6 +159,7 @@ public class MetricsService {
                     .status("ONLINE")
                     .qualityStatus("NORMAL")
                     .lastSeen(LocalDateTime.now())
+                    .admin(tokenOwner) // Gắn chủ sở hữu ngay khi tạo mới
                     .build();
             agentRepository.save(agent);
             isNewAgent = true;
@@ -120,8 +167,17 @@ public class MetricsService {
 
         message.setAgent(agent);
 
+        String ownerUsername = (agent.getAdmin() != null) ? agent.getAdmin().getUsername() : null;
+
+        // 1. Đẩy cập nhật trạng thái Agent (REGISTER / mới / ONLINE lại) CHỈ cho đúng Admin chủ sở hữu
         if ("REGISTER".equalsIgnoreCase(type) || isNewAgent || statusChangedToOnline) {
-            messagingTemplate.convertAndSend("/topic/agents", agentRepository.findAll());
+            if (ownerUsername != null) {
+                messagingTemplate.convertAndSendToUser(
+                        ownerUsername,
+                        "/queue/agents",
+                        agent
+                );
+            }
         }
 
         if ("METRICS".equalsIgnoreCase(type) && message.getMetrics() != null) {
@@ -170,9 +226,20 @@ public class MetricsService {
                 }
             }
 
-            evaluateStrictThresholds(agentId, agent.getHostname(), window, currentMaxSpeedMb);
+            Long ownerAdminId = (agent.getAdmin() != null) ? agent.getAdmin().getId() : null;
+            evaluateStrictThresholds(agentId, agent.getHostname(), window, currentMaxSpeedMb, ownerAdminId);
 
-            messagingTemplate.convertAndSend("/topic/metrics/" + agentId, message);
+            // 2. Đẩy metrics từng giây CHỈ cho đúng Admin chủ sở hữu
+            log.info("[WS PUSH] owner={}, dest=/queue/metrics/{}, rx={}",
+                ownerUsername, agent.getAgentId(), rxRateMb);
+
+            if (ownerUsername != null) {
+                messagingTemplate.convertAndSendToUser(
+                        ownerUsername,
+                        "/queue/metrics/" + agent.getAgentId(),
+                        message
+                );
+            }
         }
     }
 
@@ -181,7 +248,7 @@ public class MetricsService {
      */
     private void evaluateStrictThresholds(String agentId, String hostname, 
                                            LinkedList<MetricsMessageDto.MetricsDetailDto> window, 
-                                           double maxSpeedMb) {
+                                           double maxSpeedMb, Long adminId) {
         String host = (hostname != null) ? hostname : agentId;
         List<MetricsMessageDto.MetricsDetailDto> samples;
 
@@ -192,8 +259,9 @@ public class MetricsService {
         if (samples.isEmpty()) return;
         MetricsMessageDto.MetricsDetailDto latest = samples.get(samples.size() - 1);
 
-        AlertThreshold cfg = alertService.getThresholds();
+        AlertThreshold cfg = alertService.getThresholdsForAdmin(adminId);
         if (cfg == null) return;
+
 
         String currentQuality = "NORMAL";
 
@@ -344,7 +412,10 @@ public class MetricsService {
                 agentRepository.save(agent); // Lưu trực tiếp xuống MySQL
 
                 // Phát lại danh sách Agent mới nhất qua WebSocket cho trang Dashboard
-                messagingTemplate.convertAndSend("/topic/agents", agentRepository.findAll());
+                if (agent.getAdmin() != null) {
+                    messagingTemplate.convertAndSendToUser(agent.getAdmin().getUsername(), "/queue/agents", agent);
+                }
+
             }
         });
     }

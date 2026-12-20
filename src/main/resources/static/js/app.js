@@ -1,5 +1,6 @@
 let agentDataStore = new Map();
 let stompClient = null;
+let subscribedMetricAgents = new Set();
 
 let globalThresholds = {
     bwWarnPercent: 80.0,
@@ -14,9 +15,10 @@ let globalThresholds = {
 document.addEventListener('DOMContentLoaded', () => {
     initEventListeners();
     fetchThresholdsConfig().then(() => {
-        fetchInitialAgents();
+        fetchInitialAgents().then(() => {
+            connectWebSocket();
+        });
     });
-    connectWebSocket();
     startClock();
 });
 
@@ -170,7 +172,23 @@ async function fetchInitialAgents() {
     }
 }
 
-// Kết nối WebSocket STOMP
+// Helper: đăng ký kênh metrics riêng cho từng Agent (chỉ đăng ký 1 lần)
+function subscribeToAgentMetrics(agentId) {
+    if (!stompClient || !stompClient.connected || !agentId) return;
+    if (subscribedMetricAgents.has(agentId)) return;
+
+    subscribedMetricAgents.add(agentId);
+    stompClient.subscribe(`/user/queue/metrics/${agentId}`, function (messageOutput) {
+        try {
+            const data = JSON.parse(messageOutput.body);
+            updateAgentMetric(data);
+        } catch (e) {
+            console.error("Lỗi parse metric WebSocket:", e);
+        }
+    });
+}
+
+// Kết nối WebSocket STOMP (cô lập theo từng Admin)
 function connectWebSocket() {
     updateWsStatusUI(false);
 
@@ -179,51 +197,60 @@ function connectWebSocket() {
     const socket = new SockJS('/ws-network-monitor');
     stompClient = Stomp.over(socket);
     stompClient.debug = null;
+    subscribedMetricAgents.clear();
 
     stompClient.connect({}, function (frame) {
         updateWsStatusUI(true);
 
-        stompClient.subscribe('/topic/agents', function (messageOutput) {
+        // 1. Nhận cập nhật trạng thái Agent (ONLINE/OFFLINE/WARNING) CHỈ của Admin đang đăng nhập
+        stompClient.subscribe('/user/queue/agents', function (messageOutput) {
             try {
                 const payload = JSON.parse(messageOutput.body);
 
-                if (Array.isArray(payload)) {
-                    payload.forEach(agent => {
-                        const id = agent.agentId || agent.id;
-                        let existing = agentDataStore.get(id);
-                        if (existing) {
-                            existing.status = agent.status;
-                            if (agent.maxSpeed) existing.maxSpeed = agent.maxSpeed;
-                            if (agent.qualityStatus) existing.qualityStatus = agent.qualityStatus;
-                        } else {
-                            agentDataStore.set(id, agent);
-                        }
-                    });
-                } else if (payload && (payload.agentId || payload.id)) {
-                    const id = payload.agentId || payload.id;
+                const upsertAgent = (agent) => {
+                    const id = agent.agentId || agent.id;
+                    if (!id) return;
                     let existing = agentDataStore.get(id);
                     if (existing) {
-                        existing.status = payload.status;
-                        if (payload.maxSpeed) existing.maxSpeed = payload.maxSpeed;
-                        if (payload.qualityStatus) existing.qualityStatus = payload.qualityStatus;
+                        existing.status = agent.status;
+                        if (agent.maxSpeed) existing.maxSpeed = agent.maxSpeed;
+                        if (agent.qualityStatus) existing.qualityStatus = agent.qualityStatus;
+                    } else {
+                        agentDataStore.set(id, {
+                            agentId: id,
+                            hostname: agent.hostname || id,
+                            ipAddress: agent.ipAddress || 'N/A',
+                            os: agent.os || 'N/A',
+                            status: agent.status || 'ONLINE',
+                            maxSpeed: agent.maxSpeed || 125.0,
+                            qualityStatus: agent.qualityStatus || 'NORMAL',
+                            rxRate: '0.0',
+                            txRate: '0.0',
+                            latency: 0,
+                            packetLoss: 0
+                        });
                     }
+                    // Nếu có Agent mới vừa REGISTER vào Admin này thì tự động subscribe metrics cho nó
+                    subscribeToAgentMetrics(id);
+                };
+
+                if (Array.isArray(payload)) {
+                    payload.forEach(upsertAgent);
+                } else if (payload && (payload.agentId || payload.id)) {
+                    upsertAgent(payload);
                 }
 
                 updateSummaryCards();
-                renderDashboard(); 
+                renderDashboard();
             } catch (err) {
-                console.error("Lỗi parse dữ liệu từ /topic/agents:", err);
+                console.error("Lỗi parse dữ liệu từ /user/queue/agents:", err);
                 fetchInitialAgents();
             }
         });
 
-        stompClient.subscribe('/topic/metrics/*', function (messageOutput) {
-            try {
-                const data = JSON.parse(messageOutput.body);
-                updateAgentMetric(data);
-            } catch (e) {
-                console.error("Lỗi parse metric WebSocket:", e);
-            }
+        // 2. Đăng ký kênh metrics riêng cho tất cả Agent thuộc Admin này
+        agentDataStore.forEach((_, agentId) => {
+            subscribeToAgentMetrics(agentId);
         });
 
     }, function (error) {
