@@ -14,6 +14,9 @@ final class IcmpPingProbe {
             "\\btime\\s*([=<])\\s*([0-9]+(?:[.,][0-9]+)?)\\s*ms\\b",
             Pattern.CASE_INSENSITIVE);
 
+    private static final Pattern LOCALIZED_RTT_PATTERN = Pattern.compile(
+            "([=<])\\s*([0-9]+(?:[.,][0-9]+)?)\\s*ms\\b", Pattern.CASE_INSENSITIVE);
+
     private IcmpPingProbe() {
     }
 
@@ -62,10 +65,26 @@ final class IcmpPingProbe {
     static Double parseRttMillis(String output) {
         Matcher matcher = RTT_PATTERN.matcher(output);
         if (!matcher.find()) {
-            return null;
+            matcher = findLocalizedRtt(output);
+            if (matcher == null) {
+                return null;
+            }
         }
 
         double value = Double.parseDouble(matcher.group(2).replace(',', '.'));
         return matcher.group(1).equals("<") ? value / 2.0 : value;
+    }
+
+    // Windows không phải tiếng Anh ghi "thời gian=12ms", "Zeit=12ms"...: lấy số ms trên dòng phản hồi (có TTL=)
+    private static Matcher findLocalizedRtt(String output) {
+        for (String line : output.split("\\R")) {
+            if (line.toUpperCase(Locale.ROOT).contains("TTL=")) {
+                Matcher local = LOCALIZED_RTT_PATTERN.matcher(line);
+                if (local.find()) {
+                    return local;
+                }
+            }
+        }
+        return null;
     }
 }

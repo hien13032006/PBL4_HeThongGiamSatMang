@@ -72,8 +72,13 @@ public class AgentConfig {
         return value;
     }
 
+    /**
+     * Đích ping để đo độ trễ / mất gói. Mặc định là chính Server: đo chất lượng đường mạng nội bộ
+     * từ máy trạm tới Server giám sát (không phụ thuộc Internet). Muốn đo Internet thì đặt ping.target=8.8.8.8.
+     */
     public String getPingTarget() {
-        return getString("ping.target", "8.8.8.8");
+        String target = getString("ping.target", "").trim();
+        return target.isEmpty() ? getServerHost() : target;
     }
 
     public int getProbeIntervalMs() {
@@ -82,5 +87,9 @@ public class AgentConfig {
 
     public int getProbeTimeoutMs() {
         return positiveInt("probe.timeout.ms", 1000);
+    }
+    
+    public String getAgentToken() {
+        return getString("agent.token", "").trim();
     }
 }

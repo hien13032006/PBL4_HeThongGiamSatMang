@@ -1,0 +1,33 @@
+# Cấu hình bổ sung cho buổi demo (dùng cùng docker-compose.yml qua demo-start.ps1):
+# giới hạn RAM mỗi Agent để chạy được ~22 Agent trên máy 4 GB, không tự khởi động lại sau khi tắt máy.
+x-lowmem: &lowmem
+  mem_limit: 160m
+  restart: "no"
+  environment:
+    JAVA_TOOL_OPTIONS: "-Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1"
+
+services:
+  # Agent bình thường
+  ubuntu-srv-01: *lowmem
+  ubuntu-srv-02: *lowmem
+  ubuntu-srv-03: *lowmem
+  ubuntu-srv-04: *lowmem
+  ubuntu-srv-05: *lowmem
+  ubuntu-srv-06: *lowmem
+  debian-srv-01: *lowmem
+  debian-srv-02: *lowmem
+  debian-srv-03: *lowmem
+  rocky-srv-01: *lowmem
+  rocky-srv-02: *lowmem
+  rocky-srv-03: *lowmem
+  rocky-srv-04: *lowmem
+  alma-srv-01: *lowmem
+  alma-srv-02: *lowmem
+  # Agent mô phỏng sự cố
+  sc-overload: *lowmem
+  sc-upload: *lowmem
+  sc-lag: *lowmem
+  sc-loss: *lowmem
+  demo-high-pps: *lowmem
+  demo-packet-loss: *lowmem
+  demo-latency: *lowmem

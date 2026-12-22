@@ -6,50 +6,272 @@ x-agent: &agent
     SERVER_HOST: ${SERVER_IP:-host.docker.internal}
     PBL4_PING_TARGET: ${PBL4_PING_TARGET:-${SERVER_IP:-host.docker.internal}}
     PBL4_LINK_SPEED_MBPS: "100"
+    PBL4_AGENT_TOKEN: ${PBL4_AGENT_TOKEN:-}
   extra_hosts:
     - "host.docker.internal:host-gateway"
   restart: unless-stopped
 
-# Mỗi service = 1 distro. Thêm distro: copy 1 khối và đổi BASE_IMAGE.
 services:
-  ubuntu2204:
-    <<: *agent
-    image: pbl4-agent:ubuntu2204
-    hostname: ubuntu-22-04
-    build:
-      context: .
-      args:
-        BASE_IMAGE: ubuntu:22.04
+  # =================================================================
+  # 50 AGENTS TIÊU CHUẨN (TỰ ĐỘNG CHẠY KHI: docker compose up -d)
+  # =================================================================
 
-  ubuntu2404:
+  # --- Group 1: Ubuntu Nodes (Node 1 - 8) ---
+  ubuntu-srv-01:
     <<: *agent
     image: pbl4-agent:ubuntu2404
-    hostname: ubuntu-24-04
-    build:
-      context: .
-      args:
-        BASE_IMAGE: ubuntu:24.04
+    hostname: ubuntu-2404-app-01
+    build: { context: ., args: { BASE_IMAGE: "ubuntu:24.04" } }
 
-  debian12:
+  ubuntu-srv-02:
+    <<: *agent
+    image: pbl4-agent:ubuntu2404
+    hostname: ubuntu-2404-app-02
+    build: { context: ., args: { BASE_IMAGE: "ubuntu:24.04" } }
+
+  ubuntu-srv-03:
+    <<: *agent
+    image: pbl4-agent:ubuntu2204
+    hostname: ubuntu-2204-web-01
+    build: { context: ., args: { BASE_IMAGE: "ubuntu:22.04" } }
+
+  ubuntu-srv-04:
+    <<: *agent
+    image: pbl4-agent:ubuntu2204
+    hostname: ubuntu-2204-web-02
+    build: { context: ., args: { BASE_IMAGE: "ubuntu:22.04" } }
+
+  ubuntu-srv-05:
+    <<: *agent
+    image: pbl4-agent:ubuntu2004
+    hostname: ubuntu-2004-db-01
+    build: { context: ., args: { BASE_IMAGE: "ubuntu:20.04" } }
+
+  ubuntu-srv-06:
+    <<: *agent
+    image: pbl4-agent:ubuntu2004
+    hostname: ubuntu-2004-db-02
+    build: { context: ., args: { BASE_IMAGE: "ubuntu:20.04" } }
+
+  ubuntu-srv-08:
+    <<: *agent
+    image: pbl4-agent:ubuntu1804
+    hostname: ubuntu-1804-legacy-02
+    build: { context: ., args: { BASE_IMAGE: "ubuntu:18.04" } }
+
+  # --- Group 2: Debian Nodes (Node 9 - 16) ---
+  debian-srv-01:
     <<: *agent
     image: pbl4-agent:debian12
-    hostname: debian-12
-    build:
-      context: .
-      args:
-        BASE_IMAGE: debian:12
+    hostname: debian-12-node-01
+    build: { context: ., args: { BASE_IMAGE: "debian:12" } }
 
-  rocky9:
+  debian-srv-02:
+    <<: *agent
+    image: pbl4-agent:debian12
+    hostname: debian-12-node-02
+    build: { context: ., args: { BASE_IMAGE: "debian:12" } }
+
+  debian-srv-03:
+    <<: *agent
+    image: pbl4-agent:debian12
+    hostname: debian-12-node-03
+    build: { context: ., args: { BASE_IMAGE: "debian:12" } }
+
+  # --- Group 3: RHEL / Rocky Linux (Node 17 - 24) ---
+  rocky-srv-01:
     <<: *agent
     image: pbl4-agent:rocky9
-    hostname: rocky-9
-    build:
-      context: .
-      args:
-        BASE_IMAGE: rockylinux:9
+    hostname: rocky-9-gateway-01
+    build: { context: ., args: { BASE_IMAGE: "rockylinux:9" } }
 
-  # ===== Kịch bản demo (profile "scenario", không tự chạy) =====
-  # Chạy:  docker compose --profile scenario up -d sc-overload
+  rocky-srv-02:
+    <<: *agent
+    image: pbl4-agent:rocky9
+    hostname: rocky-9-gateway-02
+    build: { context: ., args: { BASE_IMAGE: "rockylinux:9" } }
+
+  rocky-srv-03:
+    <<: *agent
+    image: pbl4-agent:rocky9
+    hostname: rocky-9-cache-01
+    build: { context: ., args: { BASE_IMAGE: "rockylinux:9" } }
+
+  rocky-srv-04:
+    <<: *agent
+    image: pbl4-agent:rocky9
+    hostname: rocky-9-cache-02
+    build: { context: ., args: { BASE_IMAGE: "rockylinux:9" } }
+
+  rocky-srv-05:
+    <<: *agent
+    image: pbl4-agent:rocky8
+    hostname: rocky-8-backend-01
+    build: { context: ., args: { BASE_IMAGE: "rockylinux:8" } }
+
+  rocky-srv-06:
+    <<: *agent
+    image: pbl4-agent:rocky8
+    hostname: rocky-8-backend-02
+    build: { context: ., args: { BASE_IMAGE: "rockylinux:8" } }
+
+  rocky-srv-07:
+    <<: *agent
+    image: pbl4-agent:rocky8
+    hostname: rocky-8-backend-03
+    build: { context: ., args: { BASE_IMAGE: "rockylinux:8" } }
+
+  rocky-srv-08:
+    <<: *agent
+    image: pbl4-agent:rocky8
+    hostname: rocky-8-backend-04
+    build: { context: ., args: { BASE_IMAGE: "rockylinux:8" } }
+
+  # --- Group 4: AlmaLinux & CentOS Stream (Node 25 - 32) ---
+  alma-srv-01:
+    <<: *agent
+    image: pbl4-agent:almalinux9
+    hostname: alma-9-proxy-01
+    build: { context: ., args: { BASE_IMAGE: "almalinux:9" } }
+
+  alma-srv-02:
+    <<: *agent
+    image: pbl4-agent:almalinux9
+    hostname: alma-9-proxy-02
+    build: { context: ., args: { BASE_IMAGE: "almalinux:9" } }
+
+  alma-srv-03:
+    <<: *agent
+    image: pbl4-agent:almalinux8
+    hostname: alma-8-worker-01
+    build: { context: ., args: { BASE_IMAGE: "almalinux:8" } }
+
+  alma-srv-04:
+    <<: *agent
+    image: pbl4-agent:almalinux8
+    hostname: alma-8-worker-02
+    build: { context: ., args: { BASE_IMAGE: "almalinux:8" } }
+
+  centos-srv-01:
+    <<: *agent
+    image: pbl4-agent:centos9
+    hostname: centos-9-stream-01
+    build: { context: ., args: { BASE_IMAGE: "quay.io/centos/centos:stream9" } }
+
+  centos-srv-02:
+    <<: *agent
+    image: pbl4-agent:centos9
+    hostname: centos-9-stream-02
+    build: { context: ., args: { BASE_IMAGE: "quay.io/centos/centos:stream9" } }
+
+  centos-srv-03:
+    <<: *agent
+    image: pbl4-agent:centos9
+    hostname: centos-9-stream-03
+    build: { context: ., args: { BASE_IMAGE: "quay.io/centos/centos:stream9" } }
+
+  centos-srv-04:
+    <<: *agent
+    image: pbl4-agent:centos9
+    hostname: centos-9-stream-04
+    build: { context: ., args: { BASE_IMAGE: "quay.io/centos/centos:stream9" } }
+
+  # --- Group 5: Oracle Linux & Fedora (Node 33 - 40) ---
+  oracle-srv-01:
+    <<: *agent
+    image: pbl4-agent:oraclelinux9
+    hostname: oracle-9-db-01
+    build: { context: ., args: { BASE_IMAGE: "oraclelinux:9" } }
+
+  oracle-srv-02:
+    <<: *agent
+    image: pbl4-agent:oraclelinux9
+    hostname: oracle-9-db-02
+    build: { context: ., args: { BASE_IMAGE: "oraclelinux:9" } }
+
+  oracle-srv-03:
+    <<: *agent
+    image: pbl4-agent:oraclelinux8
+    hostname: oracle-8-db-01
+    build: { context: ., args: { BASE_IMAGE: "oraclelinux:8" } }
+
+  oracle-srv-04:
+    <<: *agent
+    image: pbl4-agent:oraclelinux8
+    hostname: oracle-8-db-02
+    build: { context: ., args: { BASE_IMAGE: "oraclelinux:8" } }
+
+  fedora-srv-01:
+    <<: *agent
+    image: pbl4-agent:fedora39
+    hostname: fedora-39-dev-01
+    build: { context: ., args: { BASE_IMAGE: "fedora:39" } }
+
+  fedora-srv-02:
+    <<: *agent
+    image: pbl4-agent:fedora39
+    hostname: fedora-39-dev-02
+    build: { context: ., args: { BASE_IMAGE: "fedora:39" } }
+
+  fedora-srv-03:
+    <<: *agent
+    image: pbl4-agent:fedora38
+    hostname: fedora-38-dev-01
+    build: { context: ., args: { BASE_IMAGE: "fedora:38" } }
+
+  fedora-srv-04:
+    <<: *agent
+    image: pbl4-agent:fedora38
+    hostname: fedora-38-dev-02
+    build: { context: ., args: { BASE_IMAGE: "fedora:38" } }
+
+  # --- Group 6: Amazon Linux & OpenSUSE (Node 41 - 46) ---
+  aws-srv-01:
+    <<: *agent
+    image: pbl4-agent:amazonlinux2023
+    hostname: aws-al2023-ec2-01
+    build: { context: ., args: { BASE_IMAGE: "amazonlinux:2023" } }
+
+  aws-srv-02:
+    <<: *agent
+    image: pbl4-agent:amazonlinux2023
+    hostname: aws-al2023-ec2-02
+    build: { context: ., args: { BASE_IMAGE: "amazonlinux:2023" } }
+
+  aws-srv-03:
+    <<: *agent
+    image: pbl4-agent:amazonlinux2
+    hostname: aws-al2-ec2-01
+    build: { context: ., args: { BASE_IMAGE: "amazonlinux:2" } }
+
+  aws-srv-04:
+    <<: *agent
+    image: pbl4-agent:amazonlinux2
+    hostname: aws-al2-ec2-02
+    build: { context: ., args: { BASE_IMAGE: "amazonlinux:2" } }
+
+  suse-srv-01:
+    <<: *agent
+    image: pbl4-agent:opensuse-leap
+    hostname: suse-leap-155-01
+    build: { context: ., args: { BASE_IMAGE: "opensuse/leap:15.5" } }
+
+  suse-srv-02:
+    <<: *agent
+    image: pbl4-agent:opensuse-tumbleweed
+    hostname: suse-tumbleweed-01
+    build: { context: ., args: { BASE_IMAGE: "opensuse/tumbleweed:latest" } }
+
+  # --- Group 7: Alpine & Arch Linux (Node 47 - 50) ---
+  arch-srv-01:
+    <<: *agent
+    image: pbl4-agent:archlinux
+    hostname: arch-latest-edge-01
+    build: { context: ., args: { BASE_IMAGE: "archlinux:latest" } }
+
+  # =================================================================
+  # KỊCH BẢN DEMO SỰ CỐ (PROFILE "scenario", KHÔNG TỰ CHẠY)
+  # =================================================================
   sc-overload:
     <<: *agent
     profiles: ["scenario"]
@@ -58,7 +280,7 @@ services:
     build: { context: ., args: { BASE_IMAGE: "ubuntu:24.04" } }
     environment:
       <<: *agent-env
-      PBL4_LINK_SPEED_MBPS: "10"   # băng thông tối đa nhỏ để dễ vượt 95%
+      PBL4_LINK_SPEED_MBPS: "10"
       DEMO_SCENARIO: overload
 
   sc-upload:
@@ -69,6 +291,7 @@ services:
     build: { context: ., args: { BASE_IMAGE: "ubuntu:24.04" } }
     environment:
       <<: *agent-env
+      PBL4_LINK_SPEED_MBPS: "10"     # ~1,1 MB/s trên card 10 Mbps = ~85-90% -> WARNING băng thông
       DEMO_SCENARIO: upload
 
   sc-lag:
@@ -80,7 +303,7 @@ services:
     environment:
       <<: *agent-env
       DEMO_SCENARIO: lag
-      DEMO_DELAY_MS: "200"         # >150ms = CRITICAL, 80-150 = WARNING
+      DEMO_DELAY_MS: "200"
 
   sc-loss:
     <<: *agent
@@ -91,9 +314,9 @@ services:
     environment:
       <<: *agent-env
       DEMO_SCENARIO: loss
-      DEMO_LOSS_PCT: "10"          # >5% = CRITICAL, 1-5% = WARNING
+      DEMO_LOSS_PCT: "2"             # 2% -> WARNING mất gói (demo-packet-loss 10% -> CRITICAL)
+      PBL4_PROBE_INTERVAL_MS: "1000" # ping mỗi giây để tỉ lệ mất gói 2% đo được ổn định hơn
 
-  # Three focused scenarios requested for the demo.
   demo-high-pps:
     <<: *agent
     profiles: ["scenario"]

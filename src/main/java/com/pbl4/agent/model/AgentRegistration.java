@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 public class AgentRegistration {
     private String type;
     private String agentId;
+    private String agentToken;
     private String hostname;
     private String ipAddress;
     private String macAddress;
@@ -18,14 +19,20 @@ public class AgentRegistration {
     }
 
     public AgentRegistration(String agentId, String hostname, String ipAddress, String macAddress,
-                            String os, String nicName, long timestamp) {
-        this(agentId, hostname, ipAddress, macAddress, os, nicName, null, timestamp);
+                             String os, String nicName, long timestamp) {
+        this(agentId, null, hostname, ipAddress, macAddress, os, nicName, null, timestamp);
     }
 
     public AgentRegistration(String agentId, String hostname, String ipAddress, String macAddress,
-                            String os, String nicName, Long maxSpeed, long timestamp) {
+                             String os, String nicName, Long maxSpeed, long timestamp) {
+        this(agentId, null, hostname, ipAddress, macAddress, os, nicName, maxSpeed, timestamp);
+    }
+
+    public AgentRegistration(String agentId, String agentToken, String hostname, String ipAddress,
+                             String macAddress, String os, String nicName, Long maxSpeed, long timestamp) {
         this.type = "REGISTER";
         this.agentId = agentId;
+        this.agentToken = agentToken;
         this.hostname = hostname;
         this.ipAddress = ipAddress;
         this.macAddress = macAddress;
@@ -40,6 +47,9 @@ public class AgentRegistration {
 
     public String getAgentId() { return agentId; }
     public void setAgentId(String agentId) { this.agentId = agentId; }
+
+    public String getAgentToken() { return agentToken; }
+    public void setAgentToken(String agentToken) { this.agentToken = agentToken; }
 
     public String getHostname() { return hostname; }
     public void setHostname(String hostname) { this.hostname = hostname; }

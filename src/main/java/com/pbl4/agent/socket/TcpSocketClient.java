@@ -24,6 +24,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 public class TcpSocketClient implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(TcpSocketClient.class);
@@ -35,7 +36,8 @@ public class TcpSocketClient implements AutoCloseable {
     private final int collectIntervalMs;
     private final Integer demoRxPacketRate;
     private final Integer demoTxPacketRate;
-    private final AgentRegistration registration;
+    // Thông tin đăng ký được lấy lại mỗi lần kết nối (IP / card mạng có thể đã đổi)
+    private final Supplier<AgentRegistration> registrationSupplier;
     private final ObjectMapper objectMapper;
     private final NetworkMetricsService metricsService;
     private final BlockingQueue<String> outboundQueue = new ArrayBlockingQueue<>(100);
@@ -45,10 +47,15 @@ public class TcpSocketClient implements AutoCloseable {
 
     public TcpSocketClient(String host, int port, AgentRegistration registration, int reconnectDelayMs,
                            int collectIntervalMs, NetworkMetricsService metricsService) {
+        this(host, port, registration.getAgentId(), () -> registration, reconnectDelayMs, collectIntervalMs, metricsService);
+    }
+
+    public TcpSocketClient(String host, int port, String agentId, Supplier<AgentRegistration> registrationSupplier,
+                           int reconnectDelayMs, int collectIntervalMs, NetworkMetricsService metricsService) {
         this.host = host;
         this.port = port;
-        this.registration = registration;
-        this.agentId = registration.getAgentId();
+        this.registrationSupplier = registrationSupplier;
+        this.agentId = agentId;
         this.reconnectDelayMs = reconnectDelayMs;
         this.collectIntervalMs = collectIntervalMs;
         this.demoRxPacketRate = optionalPacketRate("PBL4_DEMO_RX_PACKET_RATE_PPS");
@@ -89,7 +96,7 @@ public class TcpSocketClient implements AutoCloseable {
                 try (PrintWriter writer = new PrintWriter(socket.getOutputStream(), true, StandardCharsets.UTF_8);
                      BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
                     log.info("Connected to TCP server {}:{}", host, port);
-                    sendMessage(writer, writeAsJson(registration));
+                    sendMessage(writer, writeAsJson(registrationSupplier.get()));
                     connectionReady.set(true);
                     log.info("Sent registration for agent {}", agentId);
 
@@ -103,7 +110,10 @@ public class TcpSocketClient implements AutoCloseable {
                             if (inbound == null) {
                                 throw new IOException("TCP server closed the connection");
                             }
-                            if (!inbound.isBlank()) {
+                            if (inbound.contains("\"type\":\"ERROR\"")) {
+                                // Server từ chối Agent (thiếu hoặc sai agentToken) rồi đóng kết nối
+                                log.error("Server từ chối kết nối: {}", inbound);
+                            } else if (!inbound.isBlank()) {
                                 log.info("Received server response: {}", inbound);
                             }
                         }

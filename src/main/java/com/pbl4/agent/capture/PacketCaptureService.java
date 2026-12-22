@@ -12,26 +12,39 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 
+/**
+ * Bắt gói tin để đo băng thông và số gói/giây.
+ * Chỉ bắt trên card mạng chính (card có IP mà Agent báo cho Server), ở chế độ thường (không promiscuous),
+ * để không cộng trùng lưu lượng loopback / card ảo và để % băng thông so đúng với tốc độ của card đó.
+ * Danh sách IP của máy được làm mới định kỳ nên vẫn đếm đúng khi IP đổi (DHCP cấp IP mới).
+ */
 public class PacketCaptureService implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(PacketCaptureService.class);
+    private static final long ADDRESS_REFRESH_MS = 5_000;
+    private static final long REOPEN_DELAY_MS = 5_000;
 
     private final AtomicLong rxBytes = new AtomicLong();
     private final AtomicLong txBytes = new AtomicLong();
     private final AtomicLong totalPackets = new AtomicLong();
     private final AtomicLong rxPackets = new AtomicLong();
     private final AtomicLong txPackets = new AtomicLong();
-    private final Set<InetAddress> localAddresses = ConcurrentHashMap.newKeySet();
-    private final List<PcapHandle> handles = new ArrayList<>();
+    private volatile Set<InetAddress> localAddresses = Set.of();
+    private final List<PcapHandle> handles = new CopyOnWriteArrayList<>();
+    private final Set<String> capturedDevices = Collections.synchronizedSet(new HashSet<>());
     private volatile boolean running = true;
+    private volatile boolean nativeReady = false;
 
     public List<String> listNetworkInterfaces() {
         List<String> names = new ArrayList<>();
@@ -45,35 +58,125 @@ public class PacketCaptureService implements AutoCloseable {
         return names;
     }
 
+    /** Bắt gói trên mọi card có IP (trừ loopback). Giữ lại để tương thích; nên dùng {@link #start(String)}. */
     public void start() {
+        start(null);
+    }
+
+    /**
+     * @param primaryIp IP của card mạng chính (card Agent báo cho Server). null hoặc không tìm thấy
+     *                  thì bắt trên mọi card có IP, trừ loopback.
+     */
+    public void start(String primaryIp) {
+        refreshLocalAddresses();
+        Thread refresher = new Thread(() -> {
+            while (running) {
+                try {
+                    Thread.sleep(ADDRESS_REFRESH_MS);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                refreshLocalAddresses();
+            }
+        }, "local-address-refresh");
+        refresher.setDaemon(true);
+        refresher.start();
+
         try {
             configureNpcapLibraryPath();
-
-            for (PcapNetworkInterface device : Pcaps.findAllDevs()) {
-                var addresses = device.getAddresses().stream()
-                        .map(PcapAddress::getAddress)
-                        .toList();
-                if (addresses.isEmpty()) {
-                    continue;
-                }
-
-                localAddresses.addAll(addresses);
-                try {
-                    PcapHandle handle = device.openLive(65536, PcapNetworkInterface.PromiscuousMode.PROMISCUOUS, 10);
-                    handles.add(handle);
-                    Thread captureThread = new Thread(() -> captureLoop(handle), "packet-capture-" + device.getName());
-                    captureThread.setDaemon(true);
-                    captureThread.start();
-                    log.info("Started packet capture on interface {}", device.getName());
-                } catch (PcapNativeException | UnsatisfiedLinkError e) {
-                    log.warn("Unable to start packet capture on interface {}", device.getName(), e);
-                }
+            List<PcapNetworkInterface> devices = selectDevices(Pcaps.findAllDevs(), primaryIp);
+            nativeReady = true;
+            for (PcapNetworkInterface device : devices) {
+                openAndCapture(device.getName());
             }
-            if (handles.isEmpty()) {
+            if (devices.isEmpty()) {
                 log.warn("No network interface was available for packet capture.");
             }
         } catch (PcapNativeException | UnsatisfiedLinkError e) {
             log.warn("Pcap4J cannot open the network interface. This is expected on machines without Npcap/libpcap support; continuing without packet capture.", e);
+        }
+    }
+
+    /** Card chính nếu khớp được IP, ngược lại mọi card có IP (trừ loopback). */
+    static List<PcapNetworkInterface> selectDevices(List<PcapNetworkInterface> all, String primaryIp) {
+        if (primaryIp != null && !primaryIp.isBlank()) {
+            for (PcapNetworkInterface device : all) {
+                for (PcapAddress address : device.getAddresses()) {
+                    if (address.getAddress() != null && primaryIp.equals(address.getAddress().getHostAddress())) {
+                        return List.of(device);
+                    }
+                }
+            }
+            log.warn("No capture device has IP {}; capturing on every non-loopback interface instead", primaryIp);
+        }
+        List<PcapNetworkInterface> result = new ArrayList<>();
+        for (PcapNetworkInterface device : all) {
+            if (!device.isLoopBack() && !device.getAddresses().isEmpty()) {
+                result.add(device);
+            }
+        }
+        return result;
+    }
+
+    private void openAndCapture(String deviceName) {
+        if (!capturedDevices.add(deviceName)) {
+            return;
+        }
+        Thread captureThread = new Thread(() -> captureWithReopen(deviceName), "packet-capture-" + deviceName);
+        captureThread.setDaemon(true);
+        captureThread.start();
+    }
+
+    // Card mạng tạm mất (tắt Wi-Fi, rút cáp...) làm vòng bắt gói dừng: thử mở lại sau vài giây
+    private void captureWithReopen(String deviceName) {
+        boolean firstAttempt = true;
+        while (running) {
+            PcapHandle handle = null;
+            try {
+                PcapNetworkInterface device = Pcaps.getDevByName(deviceName);
+                if (device != null) {
+                    handle = device.openLive(65536, PcapNetworkInterface.PromiscuousMode.NONPROMISCUOUS, 10);
+                    handles.add(handle);
+                    log.info("{} packet capture on interface {} ({})", firstAttempt ? "Started" : "Restarted",
+                            deviceName, device.getDescription());
+                    firstAttempt = false;
+                    captureLoop(handle);
+                }
+            } catch (PcapNativeException | UnsatisfiedLinkError e) {
+                log.warn("Unable to open packet capture on interface {}: {}", deviceName, e.getMessage());
+            } finally {
+                if (handle != null) {
+                    handles.remove(handle);
+                    try {
+                        handle.close();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+            if (!running) {
+                return;
+            }
+            try {
+                Thread.sleep(REOPEN_DELAY_MS);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    private void refreshLocalAddresses() {
+        Set<InetAddress> addresses = new HashSet<>();
+        try {
+            var interfaces = NetworkInterface.getNetworkInterfaces();
+            while (interfaces != null && interfaces.hasMoreElements()) {
+                addresses.addAll(Collections.list(interfaces.nextElement().getInetAddresses()));
+            }
+        } catch (Exception e) {
+            log.debug("Unable to refresh local addresses", e);
+            return;
+        }
+        if (!addresses.isEmpty()) {
+            localAddresses = Set.copyOf(addresses);
         }
     }
 
@@ -142,15 +245,18 @@ public class PacketCaptureService implements AutoCloseable {
                 }
             }
         } catch (Exception e) {
-            log.warn("Packet capture loop ended unexpectedly; continuing without live packet tracing.", e);
+            if (running) {
+                log.warn("Packet capture loop ended unexpectedly; will try to reopen the interface.", e);
+            }
         }
     }
 
     private void recordPacket(Packet packet, InetAddress source, InetAddress destination) {
         byte[] data = packet.getRawData();
         long packetLength = data == null ? 0 : data.length;
-        boolean incoming = localAddresses.contains(destination);
-        boolean outgoing = localAddresses.contains(source);
+        Set<InetAddress> local = localAddresses;
+        boolean incoming = local.contains(destination);
+        boolean outgoing = local.contains(source);
         if (!incoming && !outgoing) {
             return;
         }
@@ -164,6 +270,10 @@ public class PacketCaptureService implements AutoCloseable {
             txBytes.addAndGet(packetLength);
             txPackets.incrementAndGet();
         }
+    }
+
+    public boolean isNativeReady() {
+        return nativeReady;
     }
 
     public long getRxBytes() {

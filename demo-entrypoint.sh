@@ -6,7 +6,16 @@ TRAFFIC_TARGET="${DEMO_TRAFFIC_TARGET:-$SERVER_HOST}"
 DELAY_MS="${DEMO_DELAY_MS:-200}"
 LOSS_PCT="${DEMO_LOSS_PCT:-8}"
 
-echo "[demo] scenario=$SCENARIO target=$TRAFFIC_TARGET server=$SERVER_HOST"
+# Lưu lượng lớn (overload/upload) gửi tới gateway của mạng Docker, KHÔNG gửi tới máy host:
+# trên Docker Desktop, đường container -> host đi qua lớp chuyển tiếp phần mềm, bị nghẽn sẽ làm
+# ping của MỌI container khác tăng vọt và mất gói (các Agent bình thường cũng bị báo Critical).
+docker_gateway() {
+  ip route 2>/dev/null | awk '/^default/ {print $3; exit}'
+}
+BULK_TARGET="${DEMO_BULK_TARGET:-$(docker_gateway)}"
+BULK_TARGET="${BULK_TARGET:-$TRAFFIC_TARGET}"
+
+echo "[demo] scenario=$SCENARIO target=$TRAFFIC_TARGET bulk=$BULK_TARGET server=$SERVER_HOST"
 
 apply_netem() {
   if ! tc qdisc replace dev eth0 root netem "$@" 2>/dev/null; then
@@ -31,11 +40,15 @@ normal_traffic() {
   done
 }
 
-# Legacy bandwidth scenarios; these are not packet-rate scenarios.
+# Ping gói 60 KB liên tục tới gateway Docker: mỗi gói đi và về nên RX ≈ TX ≈ 60 KB / interval
+# (thực tế thấp hơn lý thuyết một chút). Interval càng nhỏ thì băng thông càng lớn.
 flood() {
   local interval="$1"
+  echo "[demo] flood ping interval=${interval}s size=60000 -> $BULK_TARGET"
+  # Ping chạy liên tục (không -c) để băng thông đều, không có khoảng nghỉ kéo trung bình xuống.
+  # Vòng lặp chỉ để chạy lại nếu ping bị thoát.
   while true; do
-    ping -c 200 -i "$interval" -s 60000 -q "$TRAFFIC_TARGET" >/dev/null 2>&1
+    ping -i "$interval" -s 60000 -q "$BULK_TARGET" >/dev/null 2>&1
     sleep 1
   done
 }
@@ -53,10 +66,12 @@ case "$SCENARIO" in
     echo "[demo] applied ${DELAY_MS}ms egress delay to this container"
     ;;
   overload)
-    flood 0.01 &            # ~10+ MB/s moi chieu, vuot xa maxSpeed da cau hinh
+    # 0.02s ≈ 2,3 MB/s mỗi chiều: vượt card 10 Mbps (1,25 MB/s) -> băng thông 100% -> CRITICAL
+    flood "${DEMO_FLOOD_INTERVAL:-0.02}" &
     ;;
   upload)
-    flood 0.03 &            # TX > 1.875 MB/s keo dai -> canh bao bat thuong
+    # 0.045s ≈ 1,1 MB/s mỗi chiều: khoảng 85-90% card 10 Mbps -> WARNING băng thông
+    flood "${DEMO_FLOOD_INTERVAL:-0.045}" &
     ;;
   lag)
     apply_netem delay "${DELAY_MS}ms" 10ms
@@ -75,4 +90,12 @@ case "$SCENARIO" in
     ;;
 esac
 
-exec java -Dserver.host="$SERVER_HOST" -Dserver.port=9999 -jar /app/agent.jar
+SERVER_PORT="${SERVER_PORT:-9999}"
+
+# Giới hạn RAM cho JVM để chạy được nhiều container trên một máy (mặc định ~45 MB/container)
+# shellcheck disable=SC2086
+exec java ${JAVA_OPTS:--Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1} \
+  -Dserver.host="$SERVER_HOST" \
+  -Dserver.port="$SERVER_PORT" \
+  -Dagent.token="${AGENT_TOKEN:-}" \
+  -jar /app/agent.jar
