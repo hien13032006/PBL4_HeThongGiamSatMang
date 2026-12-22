@@ -52,7 +52,7 @@ elseif ($mysql.Status -ne "Running") { Fail "Dịch vụ $($mysql.Name) đang t�
 else { Ok "MySQL: $($mysql.Name) đang chạy" }
 
 docker info *> $null
-if ($LASTEXITCODE -ne 0) { Fail "Docker chưa chạy. Mở Docker Desktop, đợi biểu tượng chuyển xanh rồi chạy lại." }
+if ($LASTEXITCODE -ne 0) { Fail "Docker chưa chạy. Mở Docker Desktop." }
 Ok "Docker: đang chạy"
 
 # Tìm Java 21 (Spring Boot 3 cần Java 17+)
@@ -131,7 +131,7 @@ Ok "Token: $($Token.Substring(0, [Math]::Min(4, $Token.Length)))****"
 # Lần đầu (chưa có image) docker compose sẽ tự build, mất vài phút
 docker compose @Compose up -d @Agents
 if ($LASTEXITCODE -ne 0) { Fail "Không khởi động được Agent Docker." }
-Ok "Đã bật $($Agents.Count) Agent ($($NormalAgents.Count) bình thường + $($ScenarioAgents.Count) mô phỏng sự cố)."
+Ok "Đã bật $($Agents.Count) Agent ($($NormalAgents.Count) bình thường + $($ScenarioAgents.Count) mô phỏng)."
 
 # ---------------------------------------------------------------- 4. Xong
 Step "Hoàn tất"
