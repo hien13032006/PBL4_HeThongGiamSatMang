@@ -2,64 +2,130 @@
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
+    <link rel="icon" href="data:,">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Đăng nhập - NetWatch</title>
-    <link rel="stylesheet" href="css/style.css">
-    <style>
-        body {
-            font-family: 'Segoe UI', Tahoma, sans-serif;
-            background: #0f172a;
-            color: #e2e8f0;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            height: 100vh;
-            margin: 0;
-        }
-    </style>
+    <link rel="stylesheet" href="css/auth.css">
+    <script src="js/csrf.js"></script>
 </head>
-<body>
-    <div class="login-card">
-        <h2>NetWatch Admin</h2>
-        <div id="status-msg" class="msg"></div>
-        <form action="/login" method="POST">
-            <div class="form-group">
-                <label for="username">Tài khoản</label>
-                <input type="text" id="username" name="username" required autofocus>
+<body class="auth-page">
+    <main class="auth-shell">
+        <!-- Cột giới thiệu -->
+        <section class="auth-brand">
+            <div>
+                <div class="brand-logo">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                    NetWatch
+                </div>
+                <div class="brand-tagline">Hệ thống giám sát lưu lượng mạng</div>
             </div>
-            <div class="form-group">
-                <label for="password">Mật khẩu</label>
-                <input type="password" id="password" name="password" required>
+
+            <div>
+                <div class="brand-headline">Theo dõi mạng của bạn<br>theo thời gian thực</div>
+                <ul class="brand-features">
+                    <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>Băng thông, độ trễ, mất gói của từng máy, cập nhật mỗi giây</li>
+                    <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>Cảnh báo tức thời khi vượt ngưỡng hoặc lưu lượng bất thường</li>
+                    <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>Tra cứu lịch sử số liệu theo khoảng thời gian</li>
+                </ul>
             </div>
-            <button type="submit">Đăng nhập</button>
-        </form>
 
-        <div class="divider"><span>hoặc</span></div>
+            <div class="brand-foot">PBL4 · Dự án Hệ điều hành &amp; Mạng máy tính</div>
+        </section>
 
-        <a href="/oauth2/authorization/google" class="btn-google">
-            <svg width="18" height="18" viewBox="0 0 24 24">
-                <path fill="#EA4335" d="M12 5.04c1.66 0 3.16.57 4.34 1.69l3.25-3.25C17.62 1.65 15.05.5 12 .5 7.36.5 3.35 3.16 1.4 7.04l3.78 2.94C6.07 7.12 8.79 5.04 12 5.04z"/>
-                <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.7 2.87c2.16-1.99 3.72-4.93 3.72-8.69z"/>
-                <path fill="#FBBC05" d="M5.18 14.02A7.12 7.12 0 0 1 4.81 12c0-.7.13-1.38.37-2.02L1.4 7.04A11.5 11.5 0 0 0 .5 12c0 1.85.44 3.6 1.22 5.15l3.46-3.13z"/>
-                <path fill="#34A853" d="M12 23.5c3.24 0 5.95-1.07 7.93-2.9l-3.7-2.87c-1.07.72-2.45 1.15-4.23 1.15-3.21 0-5.93-2.08-6.82-4.94l-3.78 2.94C3.35 20.84 7.36 23.5 12 23.5z"/>
-            </svg>
-            Đăng nhập bằng Google
-        </a>
+        <!-- Cột form -->
+        <section class="auth-panel">
+            <div class="mobile-logo">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                NetWatch
+            </div>
+            <h1>Đăng nhập</h1>
+            <p class="auth-sub">Chào mừng trở lại! Đăng nhập để vào trang quản trị.</p>
 
-        <p class="register-link">
-            Chưa có tài khoản? <a href="register.html">Đăng ký</a>
-        </p>
-    </div>
+            <div id="status-msg" class="msg" role="alert"></div>
+
+            <form action="/login" method="POST">
+                <input type="hidden" name="_csrf" id="csrf-field">
+                <div class="form-group">
+                    <label for="username">Tài khoản</label>
+                    <div class="input-wrap">
+                        <svg class="lead" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                        <input type="text" id="username" name="username" placeholder="Nhập tên đăng nhập" autocomplete="username" required autofocus>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label for="password">Mật khẩu</label>
+                    <div class="input-wrap">
+                        <svg class="lead" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                        <input type="password" id="password" name="password" placeholder="Nhập mật khẩu" autocomplete="current-password" required>
+                        <button type="button" class="toggle-pass" data-target="password" aria-label="Hiện mật khẩu"></button>
+                    </div>
+                </div>
+                <div class="forgot-row"><a href="#" id="forgot-link">Quên mật khẩu?</a></div>
+                <div class="hint forgot-hint" id="forgot-hint">
+                    Liên hệ quản trị viên cấp cao để được cấp mật khẩu tạm.
+                </div>
+                <button type="submit" class="btn-primary" id="submit-btn"><span class="spinner"></span><span>Đăng nhập</span></button>
+            </form>
+
+            <div class="divider">hoặc</div>
+
+            <a href="/oauth2/authorization/google" class="btn-google">
+                <svg width="18" height="18" viewBox="0 0 24 24">
+                    <path fill="#EA4335" d="M12 5.04c1.66 0 3.16.57 4.34 1.69l3.25-3.25C17.62 1.65 15.05.5 12 .5 7.36.5 3.35 3.16 1.4 7.04l3.78 2.94C6.07 7.12 8.79 5.04 12 5.04z"/>
+                    <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.7 2.87c2.16-1.99 3.72-4.93 3.72-8.69z"/>
+                    <path fill="#FBBC05" d="M5.18 14.02A7.12 7.12 0 0 1 4.81 12c0-.7.13-1.38.37-2.02L1.4 7.04A11.5 11.5 0 0 0 .5 12c0 1.85.44 3.6 1.22 5.15l3.46-3.13z"/>
+                    <path fill="#34A853" d="M12 23.5c3.24 0 5.95-1.07 7.93-2.9l-3.7-2.87c-1.07.72-2.45 1.15-4.23 1.15-3.21 0-5.93-2.08-6.82-4.94l-3.78 2.94C3.35 20.84 7.36 23.5 12 23.5z"/>
+                </svg>
+                Đăng nhập bằng Google
+            </a>
+
+            <p class="switch-link">Chưa có tài khoản? <a href="register.html">Đăng ký ngay</a></p>
+        </section>
+    </main>
 
     <script>
+        // Thông báo lỗi / khoá tạm / đăng xuất
         const params = new URLSearchParams(window.location.search);
         const msgBox = document.getElementById('status-msg');
-        if (params.has('error')) {
+        if (params.has('locked')) {
+            const s = parseInt(params.get('locked'), 10) || 60;
+            const wait = s >= 60 ? Math.ceil(s / 60) + ' phút' : s + ' giây';
+            msgBox.textContent = 'Đăng nhập sai quá nhiều lần. Tài khoản tạm khoá, vui lòng thử lại sau ' + wait + '.';
+            msgBox.classList.add('error');
+        } else if (params.get('error') === 'google') {
+            msgBox.textContent = 'Đăng nhập Google không thành công (đã huỷ, hoặc email Google chưa được xác minh). Vui lòng thử lại.';
+            msgBox.classList.add('error');
+        } else if (params.has('error')) {
             msgBox.textContent = 'Sai tài khoản hoặc mật khẩu!';
             msgBox.classList.add('error');
         } else if (params.has('logout')) {
             msgBox.textContent = 'Đã đăng xuất thành công.';
             msgBox.classList.add('logout');
         }
+
+        // --- Chỉ phục vụ giao diện ---
+        const EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+        const EYE_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+        document.querySelectorAll('.toggle-pass').forEach(btn => {
+            const input = document.getElementById(btn.dataset.target);
+            btn.innerHTML = EYE;
+            btn.addEventListener('click', () => {
+                const show = input.type === 'password';
+                input.type = show ? 'text' : 'password';
+                btn.innerHTML = show ? EYE_OFF : EYE;
+                btn.setAttribute('aria-label', show ? 'Ẩn mật khẩu' : 'Hiện mật khẩu');
+            });
+        });
+        // Hiệu ứng đang xử lý khi bấm Đăng nhập (form vẫn gửi bình thường)
+        // Gắn token CSRF ngay lúc gửi (cookie do Server đặt khi tải trang)
+        document.querySelector('form').addEventListener('submit', () => {
+            document.getElementById('csrf-field').value = window.csrfToken();
+            document.getElementById('submit-btn').disabled = true;
+        });
+        document.getElementById('forgot-link').addEventListener('click', (e) => {
+            e.preventDefault();
+            document.getElementById('forgot-hint').classList.toggle('open');
+        });
     </script>
 </body>
 </html>

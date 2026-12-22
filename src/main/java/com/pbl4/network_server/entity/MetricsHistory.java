@@ -18,8 +18,10 @@ public class MetricsHistory {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    // Không đưa vào JSON: mỗi dòng lịch sử không cần lặp lại toàn bộ thông tin Agent
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "agent_id", nullable = false)
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private Agent agent;
 
     @Column(nullable = false)

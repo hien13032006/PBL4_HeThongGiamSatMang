@@ -41,5 +41,8 @@ public class AlertThreshold {
     private Integer lossCritDuration;
     private Double lossCritImmediate;
 
+    // Ngưỡng tốc độ gói (RX + TX, gói/giây) coi là bất thường -> CRITICAL ngay
+    private Double ppsCritThreshold;
+
     private LocalDateTime updatedAt;
 }

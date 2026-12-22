@@ -32,6 +32,11 @@ function updateWsStatusUI(isConnected) {
     const container = document.getElementById('ws-status-container');
     if (!container) return;
 
+    if (isConnected === 'connecting') {
+        container.innerHTML = '<div class="ws-status-connected"><span>Đang kết nối…</span></div>';
+        return;
+    }
+
     const currentTime = new Date().toLocaleTimeString('vi-VN', { hour12: false });
 
     if (isConnected) {
@@ -41,7 +46,7 @@ function updateWsStatusUI(isConnected) {
                     <span class="dot-ping"></span>
                     <span class="dot-solid-green"></span>
                 </span>
-                <span>WebSocket · TCP :9999 · <span id="ws-live-time">${currentTime}</span></span>
+                <span>Đã kết nối · <span id="ws-live-time">${currentTime}</span></span>
             </div>
         `;
     } else {
@@ -65,7 +70,8 @@ function startClock() {
 }
 
 function connectWebSocket() {
-    updateWsStatusUI(false);
+    // Lần đầu mở trang chỉ hiện "Đang kết nối…"; khi kết nối lại thì giữ trạng thái mất kết nối
+    if (!stompClient) updateWsStatusUI('connecting');
 
     if (typeof SockJS === 'undefined' || typeof Stomp === 'undefined') {
         console.warn("Chưa nạp thư viện SockJS/STOMP");
@@ -112,6 +118,7 @@ async function fetchThresholdConfigs() {
             if (data.lossCritPercent !== undefined) document.getElementById('lossCritPercent').value = data.lossCritPercent;
             if (data.lossCritDuration !== undefined) document.getElementById('lossCritDuration').value = data.lossCritDuration;
             if (data.lossCritImmediate !== undefined) document.getElementById('lossCritImmediate').value = data.lossCritImmediate;
+            if (data.ppsCritThreshold != null) document.getElementById('ppsCritThreshold').value = data.ppsCritThreshold;
         }
     } catch (err) {
         console.error("Lỗi khi nạp ngưỡng cảnh báo từ API:", err);
@@ -134,7 +141,8 @@ async function saveThresholdConfigs() {
         latencyCritDuration: parseInt(document.getElementById('latencyCritDuration').value),
         lossCritPercent: parseFloat(document.getElementById('lossCritPercent').value),
         lossCritDuration: parseInt(document.getElementById('lossCritDuration').value),
-        lossCritImmediate: parseFloat(document.getElementById('lossCritImmediate').value)
+        lossCritImmediate: parseFloat(document.getElementById('lossCritImmediate').value),
+        ppsCritThreshold: parseFloat(document.getElementById('ppsCritThreshold').value)
     };
 
     try {
@@ -148,11 +156,14 @@ async function saveThresholdConfigs() {
             showCustomAlert("Đã lưu cấu hình ngưỡng cảnh báo thành công!", "THÀNH CÔNG");
             fetchAlertLogs(); 
         } else {
-            alert("Lưu thất bại! Vui lòng kiểm tra lại phía Server.");
+            // Hiện đúng lý do Server từ chối (ví dụ WARNING >= CRITICAL, thời gian ngoài 1–10 phút)
+            let reason = "Lưu thất bại! Vui lòng kiểm tra lại phía Server.";
+            try { const err = await response.json(); if (err && err.error) reason = err.error; } catch (_) {}
+            showCustomAlert(reason, "KHÔNG LƯU ĐƯỢC", true);
         }
     } catch (err) {
         console.error("Lỗi khi kết nối REST API lưu ngưỡng:", err);
-        alert("Không thể kết nối đến máy chủ!");
+        showCustomAlert("Không thể kết nối đến máy chủ!", "KHÔNG LƯU ĐƯỢC", true);
     }
 }
 
@@ -168,20 +179,20 @@ async function fetchAlertLogs() {
         const logs = await response.json();
         container.innerHTML = '';
 
+        if (typeof setAlertBadge === 'function') setAlertBadge(logs);
+
         if (!logs || logs.length === 0) {
             container.innerHTML = `<div class="log-item" style="color: #64748b; font-style: italic; justify-content: center; padding: 20px 0;">Chưa có cảnh báo nào.</div>`;
-            const alertBadge = document.getElementById('alert-count-badge');
-            if (alertBadge) alertBadge.innerText = '0';
             return;
         }
 
-        const alertBadge = document.getElementById('alert-count-badge');
-        if (alertBadge) alertBadge.innerText = logs.length;
-
         // Render danh sách cảnh báo thực tế
         logs.forEach(log => {
-            const rawTime = log.createdAt || log.timestamp || '';
-            const timeStr = rawTime.includes('T') ? rawTime.split('T')[1].substring(0, 8) : (rawTime.substring(11, 19) || '--:--:--');
+            // Cảnh báo hôm nay chỉ hiện giờ, ngày khác hiện kèm ngày/tháng
+            const t = parseServerTime(log.createdAt || log.timestamp);
+            const p = n => String(n).padStart(2, '0');
+            const hms = t ? `${p(t.getHours())}:${p(t.getMinutes())}:${p(t.getSeconds())}` : '--:--:--';
+            const timeStr = t && t.toDateString() !== new Date().toDateString() ? `${p(t.getDate())}/${p(t.getMonth() + 1)} ${hms}` : hms;
             
             const logValue = (log.metricValue !== undefined) ? log.metricValue : log.value;
             const thresholdVal = (log.thresholdValue !== undefined) ? log.thresholdValue : log.threshold;
@@ -196,15 +207,15 @@ async function fetchAlertLogs() {
                     <span class="log-time">${timeStr}</span>
                     
                     <div class="${titleClass} log-header-block">
-                        [${severityUpper}]<br>
-                        ${log.type || 'Alert'}
+                        [${escapeHtml(severityUpper)}]<br>
+                        ${escapeHtml(log.type || 'Alert')}
                     </div>
 
                     <span style="color: #94a3b8; margin-right: 2px;">–</span>
 
                     <span class="log-detail-block">
-                        ${log.hostname || log.agentId || 'Agent'}:<br>
-                        ${log.type} = ${logValue} ${log.unit || ''} (ngưỡng > ${thresholdVal})
+                        ${escapeHtml(log.hostname || log.agentId || 'Agent')}:<br>
+                        ${escapeHtml(log.type)} = ${escapeHtml(logValue)} ${escapeHtml(log.unit || '')} (ngưỡng > ${escapeHtml(thresholdVal)})
                     </span>
                 </div>
             `;
@@ -219,7 +230,7 @@ async function fetchAlertLogs() {
 /**
  * Hàm hiển thị Modal thông báo 
  */
-function showCustomAlert(message, title = 'THÔNG BÁO') {
+function showCustomAlert(message, title = 'THÔNG BÁO', isError = false) {
     const existingOverlay = document.querySelector('.custom-alert-overlay');
     if (existingOverlay) existingOverlay.remove();
 
@@ -228,9 +239,9 @@ function showCustomAlert(message, title = 'THÔNG BÁO') {
 
     overlay.innerHTML = `
         <div class="custom-alert-card">
-            <div class="custom-alert-icon">✓</div>
-            <div class="custom-alert-title">${title}</div>
-            <div class="custom-alert-message">${message}</div>
+            <div class="custom-alert-icon" ${isError ? 'style="background:#fef2f2;color:#dc2626;"' : ''}>${isError ? '!' : '✓'}</div>
+            <div class="custom-alert-title">${escapeHtml(title)}</div>
+            <div class="custom-alert-message">${String(message).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}</div>
             <button class="custom-alert-btn" onclick="closeCustomAlert(this)">Đồng ý</button>
         </div>
     `;

@@ -3,7 +3,6 @@ package com.pbl4.network_server.service;
 import com.pbl4.network_server.entity.Agent;
 import com.pbl4.network_server.repository.AgentRepository;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,7 +17,10 @@ public class AgentStatusScheduler {
     private AgentRepository agentRepository;
 
     @Autowired
-    private SimpMessagingTemplate messagingTemplate;
+    private AgentNotifier notifier;
+
+    @Autowired
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     // Chạy định kỳ 5 giây 1 lần
     @Scheduled(fixedRate = 5000)
@@ -28,14 +30,15 @@ public class AgentStatusScheduler {
         LocalDateTime threshold = LocalDateTime.now().minusSeconds(10);
         List<Agent> offlineAgents = agentRepository.findByStatusAndLastSeenBefore("ONLINE", threshold);
 
-        if (!offlineAgents.isEmpty()) {
-            for (Agent agent : offlineAgents) {
-                agent.setStatus("OFFLINE");
-                agentRepository.save(agent);
-                System.out.println("[SCHEDULER] Agent " + agent.getAgentId() + " quá thời gian Heartbeat -> Chuyển OFFLINE.");
-            }
+        for (Agent agent : offlineAgents) {
+            agent.setStatus("OFFLINE");
+            agent.setQualityStatus("NORMAL");
+            agentRepository.save(agent);
+            eventPublisher.publishEvent(new AgentNotifier.AgentOfflineEvent(agent.getAgentId()));
+            System.out.println("[SCHEDULER] Agent " + agent.getAgentId() + " quá thời gian Heartbeat -> Chuyển OFFLINE.");
 
-            messagingTemplate.convertAndSend("/topic/agents", agentRepository.findAll());
+            // Chỉ báo cho chủ sở hữu (và SUPER_ADMIN)
+            notifier.agentChanged(agent);
         }
     }
 }

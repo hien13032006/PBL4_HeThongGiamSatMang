@@ -18,6 +18,11 @@ public class AlertLog {
     private Long id;
 
     private String agentId;
+
+    // Chủ sở hữu Agent tại thời điểm cảnh báo (để mỗi tài khoản chỉ thấy cảnh báo của mình)
+    @Column(name = "admin_id")
+    private Long adminId;
+
     private String hostname;
     private String type;         
     private String severity;     

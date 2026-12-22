@@ -10,4 +10,5 @@ import java.util.Optional;
 public interface AdminRepository extends JpaRepository<Admin, Long> {
     Optional<Admin> findByUsername(String username);
     Optional<Admin> findByAgentToken(String agentToken);
+    java.util.List<Admin> findByRole(String role);
 }

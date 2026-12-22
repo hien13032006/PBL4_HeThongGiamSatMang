@@ -7,17 +7,23 @@ import com.pbl4.network_server.repository.AdminRepository;
 import com.pbl4.network_server.repository.AlertLogRepository;
 import com.pbl4.network_server.repository.AlertThresholdRepository;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class AlertService {
+
+    /** Thời gian duy trì tối đa cho phép (phút). MetricsService giữ đủ số liệu cho khoảng này. */
+    public static final int MAX_DURATION_MINUTES = 10;
+    public static final double DEFAULT_PPS_CRIT = 30000.0;
 
     @Autowired
     private AlertThresholdRepository alertThresholdRepository;
@@ -29,66 +35,61 @@ public class AlertService {
     private AlertLogRepository alertLogRepository;
 
     @Autowired
-    private SimpMessagingTemplate messagingTemplate;
+    private AgentNotifier notifier;
 
     // Cache bộ ngưỡng trên RAM theo từng adminId (tránh query MySQL mỗi giây)
     private final Map<Long, AlertThreshold> adminThresholdCache = new ConcurrentHashMap<>();
 
-    /**
-     * Lấy cấu hình ngưỡng mặc định toàn hệ thống (dùng khi Agent chưa gắn admin_id)
-     */
-    @Transactional
-    public AlertThreshold getThresholds() {
-        return alertThresholdRepository.findById(1L).orElseGet(() -> {
-            AlertThreshold defaultThreshold = AlertThreshold.builder()
-                    .id(1L)
-                    .bwWarnPercent(80.0).bwWarnDuration(5)
-                    .latencyWarnMs(80.0).latencyWarnDuration(3)
-                    .lossWarnPercent(1.0).lossWarnDuration(2)
-                    .bwCritPercent(95.0).bwCritDuration(3)
-                    .latencyCritMs(150.0).latencyCritDuration(2)
-                    .lossCritPercent(5.0).lossCritDuration(1)
-                    .lossCritImmediate(10.0)
-                    .updatedAt(LocalDateTime.now())
-                    .build();
-            return alertThresholdRepository.save(defaultThreshold);
-        });
+    /** Gán chủ sở hữu cho các cảnh báo cũ (được tạo trước khi bảng có cột admin_id). */
+    @EventListener(ApplicationReadyEvent.class)
+    public void backfillAlertOwners() {
+        try {
+            int n = alertLogRepository.backfillAdminIds();
+            if (n > 0) System.out.println("[ALERT] Đã gán chủ sở hữu cho " + n + " cảnh báo cũ.");
+        } catch (Exception e) {
+            System.err.println("[ALERT] Không gán được chủ sở hữu cho cảnh báo cũ: " + e.getMessage());
+        }
+    }
+
+    /** Bộ ngưỡng mặc định (không lưu CSDL). */
+    private static AlertThreshold defaults(Admin admin) {
+        return AlertThreshold.builder()
+                .admin(admin)
+                .bwWarnPercent(80.0).bwWarnDuration(5)
+                .latencyWarnMs(80.0).latencyWarnDuration(3)
+                .lossWarnPercent(1.0).lossWarnDuration(2)
+                .bwCritPercent(95.0).bwCritDuration(3)
+                .latencyCritMs(150.0).latencyCritDuration(2)
+                .lossCritPercent(5.0).lossCritDuration(1)
+                .lossCritImmediate(10.0)
+                .ppsCritThreshold(DEFAULT_PPS_CRIT)
+                .updatedAt(LocalDateTime.now())
+                .build();
     }
 
     /**
-     * Lấy bộ ngưỡng RIÊNG của từng Admin (có cache trên RAM)
-     * Nếu Admin này chưa có cấu hình riêng -> tự động khởi tạo bộ mặc định và lưu DB
+     * Lấy bộ ngưỡng RIÊNG của từng Admin (có cache trên RAM).
+     * Nếu Admin chưa có cấu hình -> tạo bộ mặc định và lưu CSDL.
+     * adminId null (Agent chưa có chủ) -> dùng bộ mặc định, không đụng tới cấu hình của ai.
      */
     @Transactional
     public AlertThreshold getThresholdsForAdmin(Long adminId) {
         if (adminId == null) {
-            return getThresholds();
+            return defaults(null);
         }
-        return adminThresholdCache.computeIfAbsent(adminId, id ->
+        AlertThreshold cfg = adminThresholdCache.computeIfAbsent(adminId, id ->
                 alertThresholdRepository.findByAdminId(id).orElseGet(() -> {
                     Admin admin = adminRepository.findById(id).orElse(null);
-                    if (admin == null) {
-                        return getThresholds();
-                    }
-                    AlertThreshold defaultForAdmin = AlertThreshold.builder()
-                            .admin(admin)
-                            .bwWarnPercent(80.0).bwWarnDuration(5)
-                            .latencyWarnMs(80.0).latencyWarnDuration(3)
-                            .lossWarnPercent(1.0).lossWarnDuration(2)
-                            .bwCritPercent(95.0).bwCritDuration(3)
-                            .latencyCritMs(150.0).latencyCritDuration(2)
-                            .lossCritPercent(5.0).lossCritDuration(1)
-                            .lossCritImmediate(10.0)
-                            .updatedAt(LocalDateTime.now())
-                            .build();
-                    return alertThresholdRepository.save(defaultForAdmin);
+                    return admin == null ? defaults(null) : alertThresholdRepository.save(defaults(admin));
                 })
         );
+        if (cfg.getPpsCritThreshold() == null) {   // cấu hình tạo trước khi có trường này
+            cfg.setPpsCritThreshold(DEFAULT_PPS_CRIT);
+        }
+        return cfg;
     }
 
-    /**
-     * Xóa cache ngưỡng của một Admin khi có thay đổi
-     */
+    /** Xóa cache ngưỡng của một Admin khi có thay đổi */
     public void evictThresholdCache(Long adminId) {
         if (adminId != null) {
             adminThresholdCache.remove(adminId);
@@ -96,18 +97,58 @@ public class AlertService {
     }
 
     /**
-     * Cập nhật ngưỡng mặc định (giữ lại cho tương thích ngược)
+     * Kiểm tra cấu hình ngưỡng gửi lên (chỉ các trường có giá trị).
+     * Trả về danh sách lỗi, rỗng nếu hợp lệ.
      */
-    @Transactional
-    public AlertThreshold updateThresholds(AlertThreshold newConfig) {
-        AlertThreshold current = getThresholds();
-        applyThresholdUpdates(current, newConfig);
-        return alertThresholdRepository.save(current);
+    public List<String> validate(Long adminId, AlertThreshold n) {
+        List<String> errors = new ArrayList<>();
+        checkPercent(errors, "Băng thông WARNING", n.getBwWarnPercent());
+        checkPercent(errors, "Băng thông CRITICAL", n.getBwCritPercent());
+        checkPercent(errors, "Mất gói WARNING", n.getLossWarnPercent());
+        checkPercent(errors, "Mất gói CRITICAL", n.getLossCritPercent());
+        checkPercent(errors, "Loss khẩn cấp", n.getLossCritImmediate());
+        checkPositive(errors, "Độ trễ WARNING (ms)", n.getLatencyWarnMs());
+        checkPositive(errors, "Độ trễ CRITICAL (ms)", n.getLatencyCritMs());
+        checkPositive(errors, "Ngưỡng tốc độ gói (gói/giây)", n.getPpsCritThreshold());
+        for (Object[] d : new Object[][]{
+                {"Thời gian băng thông WARNING", n.getBwWarnDuration()},
+                {"Thời gian băng thông CRITICAL", n.getBwCritDuration()},
+                {"Thời gian độ trễ WARNING", n.getLatencyWarnDuration()},
+                {"Thời gian độ trễ CRITICAL", n.getLatencyCritDuration()},
+                {"Thời gian mất gói WARNING", n.getLossWarnDuration()},
+                {"Thời gian mất gói CRITICAL", n.getLossCritDuration()}}) {
+            Integer v = (Integer) d[1];
+            if (v != null && (v < 1 || v > MAX_DURATION_MINUTES)) {
+                errors.add(d[0] + " phải từ 1 đến " + MAX_DURATION_MINUTES + " phút");
+            }
+        }
+        // Ngưỡng WARNING phải nhỏ hơn CRITICAL (so với giá trị sẽ có sau khi lưu)
+        AlertThreshold cur = getThresholdsForAdmin(adminId);
+        checkOrder(errors, "băng thông", pick(n.getBwWarnPercent(), cur.getBwWarnPercent()), pick(n.getBwCritPercent(), cur.getBwCritPercent()));
+        checkOrder(errors, "độ trễ", pick(n.getLatencyWarnMs(), cur.getLatencyWarnMs()), pick(n.getLatencyCritMs(), cur.getLatencyCritMs()));
+        checkOrder(errors, "mất gói", pick(n.getLossWarnPercent(), cur.getLossWarnPercent()), pick(n.getLossCritPercent(), cur.getLossCritPercent()));
+        return errors;
     }
 
-    /**
-     * Cập nhật bộ ngưỡng RIÊNG cho từng Admin và làm mới cache ngay lập tức
-     */
+    private static Double pick(Double incoming, Double current) {
+        return incoming != null ? incoming : current;
+    }
+
+    private static void checkPercent(List<String> errors, String name, Double v) {
+        if (v != null && (v.isNaN() || v <= 0 || v > 100)) errors.add(name + " phải lớn hơn 0 và không quá 100%");
+    }
+
+    private static void checkPositive(List<String> errors, String name, Double v) {
+        if (v != null && (v.isNaN() || v <= 0)) errors.add(name + " phải lớn hơn 0");
+    }
+
+    private static void checkOrder(List<String> errors, String name, Double warn, Double crit) {
+        if (warn != null && crit != null && warn >= crit) {
+            errors.add("Ngưỡng WARNING của " + name + " phải nhỏ hơn ngưỡng CRITICAL");
+        }
+    }
+
+    /** Cập nhật bộ ngưỡng RIÊNG cho từng Admin và làm mới cache ngay lập tức */
     @Transactional
     public AlertThreshold updateThresholdsForAdmin(Long adminId, AlertThreshold newConfig) {
         AlertThreshold current = getThresholdsForAdmin(adminId);
@@ -135,15 +176,21 @@ public class AlertService {
         if (newConfig.getLossCritPercent() != null) current.setLossCritPercent(newConfig.getLossCritPercent());
         if (newConfig.getLossCritDuration() != null) current.setLossCritDuration(newConfig.getLossCritDuration());
         if (newConfig.getLossCritImmediate() != null) current.setLossCritImmediate(newConfig.getLossCritImmediate());
+        if (newConfig.getPpsCritThreshold() != null) current.setPpsCritThreshold(newConfig.getPpsCritThreshold());
 
         current.setUpdatedAt(LocalDateTime.now());
     }
 
-    // Ghi nhận cảnh báo mới vào CSDL và phát tin nhắn Toast Popup qua WebSocket
+    /**
+     * Ghi nhận cảnh báo mới vào CSDL kèm chủ sở hữu và gửi thông báo nổi
+     * CHỈ cho chủ sở hữu Agent (và SUPER_ADMIN).
+     */
     @Transactional
-    public void addAlertLog(String agentId, String hostname, String type, String severity, double value, String unit, double threshold) {
+    public void addAlertLog(String agentId, Long adminId, String ownerUsername, String hostname, String type,
+                            String severity, double value, String unit, double threshold) {
         AlertLog log = AlertLog.builder()
                 .agentId(agentId)
+                .adminId(adminId)
                 .hostname(hostname)
                 .type(type)
                 .severity(severity)
@@ -154,13 +201,15 @@ public class AlertService {
                 .build();
 
         AlertLog savedLog = alertLogRepository.saveAndFlush(log);
-
-        // Bắn tin nhắn trực tiếp qua kênh /topic/alerts/toast để Frontend hiện popup
-        messagingTemplate.convertAndSend("/topic/alerts/toast", savedLog);
+        notifier.alert(ownerUsername, savedLog);
     }
 
+    /** 50 cảnh báo gần nhất của tài khoản (SUPER_ADMIN xem toàn hệ thống). */
     @Transactional(readOnly = true)
-    public List<AlertLog> getAlertLogs() {
-        return alertLogRepository.findTop50ByOrderByCreatedAtDesc();
+    public List<AlertLog> getAlertLogs(Admin admin) {
+        if ("SUPER_ADMIN".equals(admin.getRole())) {
+            return alertLogRepository.findTop50ByOrderByCreatedAtDesc();
+        }
+        return alertLogRepository.findTop50ByAdminIdOrderByCreatedAtDesc(admin.getId());
     }
 }

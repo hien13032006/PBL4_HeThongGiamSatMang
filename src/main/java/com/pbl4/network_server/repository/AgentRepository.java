@@ -15,8 +15,12 @@ public interface AgentRepository extends JpaRepository<Agent, String> {
     // Lấy danh sách Agent ONLINE nhưng quá thời gian chỉ định không gửi dữ liệu
     List<Agent> findByStatusAndLastSeenBefore(String status, LocalDateTime thresholdTime);
 
-    // Tìm Agent theo địa chỉ MAC (dùng trong handleRegister)
+    // Tìm Agent theo địa chỉ MAC
     Optional<Agent> findByMacAddress(String macAddress);
+
+    // Lấy id chủ sở hữu mà không cần nạp cả đối tượng Admin (dùng ở luồng TCP)
+    @org.springframework.data.jpa.repository.Query("SELECT a.admin.id FROM Agent a WHERE a.agentId = :agentId")
+    Optional<Long> findAdminIdByAgentId(@org.springframework.data.repository.query.Param("agentId") String agentId);
 
     // Lấy danh sách Agent thuộc quyền quản lý của một Admin cụ thể
     List<Agent> findByAdminUsername(String username);

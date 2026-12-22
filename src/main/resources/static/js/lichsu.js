@@ -47,6 +47,11 @@ function updateWsStatusUI(isConnected) {
     const container = document.getElementById('ws-status-container');
     if (!container) return;
 
+    if (isConnected === 'connecting') {
+        container.innerHTML = '<div class="ws-status-connected"><span>Đang kết nối…</span></div>';
+        return;
+    }
+
     const currentTime = new Date().toLocaleTimeString('vi-VN', { hour12: false });
 
     if (isConnected) {
@@ -56,7 +61,7 @@ function updateWsStatusUI(isConnected) {
                     <span class="dot-ping"></span>
                     <span class="dot-solid-green"></span>
                 </span>
-                <span>WebSocket · TCP :9999 · <span id="ws-live-time">${currentTime}</span></span>
+                <span>Đã kết nối · <span id="ws-live-time">${currentTime}</span></span>
             </div>
         `;
     } else {
@@ -82,7 +87,8 @@ function startClock() {
 
 // 2. Kết nối WebSocket
 function connectWebSocket() {
-    updateWsStatusUI(false);
+    // Lần đầu mở trang chỉ hiện "Đang kết nối…"; khi kết nối lại thì giữ trạng thái mất kết nối
+    if (!stompClient) updateWsStatusUI('connecting');
 
     if (typeof SockJS === 'undefined' || typeof Stomp === 'undefined') {
         console.warn("Chưa nạp thư viện SockJS/STOMP");
@@ -96,8 +102,13 @@ function connectWebSocket() {
     stompClient.connect({}, function () {
         updateWsStatusUI(true);
 
-        stompClient.subscribe('/user/queue/agents', function () {
-            fetchAgentDropdown();
+        // Chỉ nạp lại danh sách khi có Agent mới hoặc Agent bị xóa (không nạp lại mỗi lần đổi trạng thái)
+        stompClient.subscribe('/user/queue/agents', function (output) {
+            let agent;
+            try { agent = JSON.parse(output.body); } catch (_) { return; }
+            const select = document.getElementById('history-agent-select');
+            const listed = agent && select && Array.from(select.options).some(o => o.value === agent.agentId);
+            if (agent && (agent.deleted ? listed : !listed)) fetchAgentDropdown();
         });
 
     }, function () {
@@ -221,7 +232,7 @@ async function fetchAgentDropdown() {
         }
 
         select.innerHTML = agents.map(a => 
-            `<option value="${a.agentId}">${a.hostname || a.agentId} (${a.agentId})</option>`
+            `<option value="${escapeHtml(a.agentId)}">${escapeHtml(a.hostname || a.agentId)} (${escapeHtml(a.agentId)})</option>`
         ).join('');
 
         if (currentVal && Array.from(select.options).some(opt => opt.value === currentVal)) {
@@ -272,6 +283,9 @@ async function performQuery() {
         const res = await fetch(`/api/history?agentId=${encodeURIComponent(agentId)}&start=${encodeURIComponent(startIso)}&end=${encodeURIComponent(endIso)}`);
         if (!res.ok) {
             console.error("API trả về lỗi:", res.status);
+            renderHistoryData({ agentId, data: [] });
+            const tbody = document.getElementById('history-table-body');
+            if (tbody) tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: #ef4444; padding: 20px;">Không tra cứu được (mã lỗi ${res.status})</td></tr>`;
             return;
         }
 
@@ -293,7 +307,9 @@ function renderHistoryData(result) {
     tbody.innerHTML = '';
     const startStr = document.getElementById('history-start-time').value.replace('T', ' ');
     const endStr = document.getElementById('history-end-time').value.replace('T', ' ');
-    summaryInfo.innerText = `Agent ${result.agentId || ''} · ${globalDataList.length} bản ghi từ ${startStr} đến ${endStr}`;
+    summaryInfo.innerText = result.aggregated
+        ? `Agent ${result.agentId || ''} · ${result.totalRecords} bản ghi từ ${startStr} đến ${endStr} · hiển thị ${globalDataList.length} điểm (trung bình mỗi ${result.bucketSeconds} giây)`
+        : `Agent ${result.agentId || ''} · ${globalDataList.length} bản ghi từ ${startStr} đến ${endStr}`;
 
     if (animationInterval) {
         clearInterval(animationInterval);
@@ -320,13 +336,13 @@ function renderHistoryData(result) {
         const tr = document.createElement('tr');
         tr.innerHTML = `
             <td class="font-mono">${timeFormatted}</td>
-            <td class="font-bold">${result.agentId}</td>
+            <td class="font-bold">${escapeHtml(result.agentId)}</td>
             <td class="text-right font-semibold" style="color: #2980b9;">${rxMb}</td>
             <td class="text-right font-semibold" style="color: #d97706;">${txMb}</td>
             <td class="text-right">${item.rxPacketRate || 0}</td>
             <td class="text-right">${item.txPacketRate || 0}</td>
-            <td class="text-right">${item.latency ? item.latency.toFixed(1) : 0}</td>
-            <td class="text-right">${(item.packetLoss || 0).toFixed(1)}%</td>
+            <td class="text-right">${item.latency === null || item.latency === undefined ? '--' : Number(item.latency).toFixed(1)}</td>
+            <td class="text-right">${Number(item.packetLoss || 0).toFixed(1)}%</td>
         `;
         tbody.appendChild(tr);
     });

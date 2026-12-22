@@ -1,7 +1,29 @@
 document.addEventListener('DOMContentLoaded', () => {
     initToastContainer();
     connectToastWebSocket();
+    refreshAlertBadge();
 });
+
+// Huy hiệu đỏ ở mục "Cảnh báo": số cảnh báo trong 24 giờ qua (ẩn khi không có)
+function setAlertBadge(logs) {
+    const badge = document.getElementById('alert-count-badge');
+    if (!badge) return;
+    const since = Date.now() - 24 * 3600 * 1000;
+    const recent = (logs || []).filter(l => {
+        const t = parseServerTime(l.createdAt);
+        return t && t.getTime() >= since;
+    }).length;
+    badge.innerText = recent >= 50 ? '50+' : String(recent);
+    badge.style.display = recent > 0 ? '' : 'none';
+    badge.title = 'Số cảnh báo trong 24 giờ qua';
+}
+
+async function refreshAlertBadge() {
+    try {
+        const res = await fetch('/api/alerts/logs');
+        if (res.ok) setAlertBadge(await res.json());
+    } catch (_) { /* bỏ qua */ }
+}
 
 function initToastContainer() {
     if (!document.getElementById('toast-container')) {
@@ -19,10 +41,12 @@ function connectToastWebSocket() {
     stompClient.debug = null;
 
     stompClient.connect({}, () => {
-        stompClient.subscribe('/topic/alerts/toast', (messageOutput) => {
+        // Kênh riêng của tài khoản: chỉ nhận cảnh báo của Agent thuộc mình
+        stompClient.subscribe('/user/queue/alerts/toast', (messageOutput) => {
             try {
                 const log = JSON.parse(messageOutput.body);
                 showToastNotification(log);
+                refreshAlertBadge();
             } catch (e) {
                 console.error("Lỗi parse gói tin Toast:", e);
             }
@@ -62,8 +86,8 @@ function showCenterAnomalyModal(log) {
             </div>
             <div class="anomaly-title">Phát hiện bất thường</div>
             <div class="anomaly-body">
-                <div class="anomaly-agent-name">${hostText}</div>
-                Packet Rate Anomaly = ${metricVal} ${unitText} (ngưỡng > ${thresholdVal})
+                <div class="anomaly-agent-name">${escapeHtml(hostText)}</div>
+                Packet Rate Anomaly = ${escapeHtml(metricVal)} ${escapeHtml(unitText)} (ngưỡng > ${escapeHtml(thresholdVal)})
             </div>
             <button class="anomaly-close-btn" onclick="closeAnomalyModal(this)">XÁC NHẬN</button>
         </div>
@@ -106,8 +130,8 @@ function showStandardToast(log) {
     const hostText = log.hostname || log.agentId || 'Agent';
 
     toast.innerHTML = `
-        <div class="toast-title">${titleText}</div>
-        <div class="toast-body">${hostText}: ${log.type} = ${log.metricValue} ${log.unit || ''} (ngưỡng > ${log.thresholdValue})</div>
+        <div class="toast-title">${escapeHtml(titleText)}</div>
+        <div class="toast-body">${escapeHtml(hostText)}: ${escapeHtml(log.type)} = ${escapeHtml(log.metricValue)} ${escapeHtml(log.unit || '')} (ngưỡng > ${escapeHtml(log.thresholdValue)})</div>
     `;
 
     container.appendChild(toast);

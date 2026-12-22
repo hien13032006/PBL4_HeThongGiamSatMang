@@ -7,19 +7,38 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
 
-// Lớp quản lý hàng đợi dữ liệu Metrics từ Agent, dùng cho Producer-Consumer Pattern
+// Lớp quản lý hàng đợi dữ liệu Metrics từ Agent, dùng cho Producer-Consumer Pattern.
+// Hàng đợi được chia thành nhiều phân vùng theo agentId: mọi gói tin của CÙNG một Agent luôn vào
+// cùng một phân vùng và được đúng 1 Consumer xử lý tuần tự (giữ thứ tự REGISTER -> METRICS và
+// tránh 2 luồng cùng cập nhật một dòng trong bảng agents gây deadlock MySQL).
+// Các Agent khác nhau vẫn được xử lý song song ở các phân vùng khác nhau.
 
 @Component
 public class DataQueueManager {
 
-    // Sức chứa hàng đợi tối đa 10.000 bản ghi trong RAM
-    private final BlockingQueue<MetricsMessageDto> queue = new ArrayBlockingQueue<>(10000);
+    public static final int PARTITIONS = 4;
+    private static final int TOTAL_CAPACITY = 10000;
+
+    @SuppressWarnings("unchecked")
+    private final BlockingQueue<MetricsMessageDto>[] queues = new BlockingQueue[PARTITIONS];
+
+    public DataQueueManager() {
+        for (int i = 0; i < PARTITIONS; i++) {
+            queues[i] = new ArrayBlockingQueue<>(TOTAL_CAPACITY / PARTITIONS);
+        }
+    }
+
+    private static int partitionOf(MetricsMessageDto data) {
+        String key = (data != null && data.getAgentId() != null) ? data.getAgentId() : "";
+        return Math.floorMod(key.hashCode(), PARTITIONS);
+    }
+
     public boolean putData(MetricsMessageDto data) {
         try {
-            // Chờ tối đa 100ms nếu Queue đầy, không treo luồng Socket vô thời hạn
-            boolean success = queue.offer(data, 100, TimeUnit.MILLISECONDS);
+            // Chờ tối đa 100ms nếu phân vùng đầy, không treo luồng Socket vô thời hạn
+            boolean success = queues[partitionOf(data)].offer(data, 100, TimeUnit.MILLISECONDS);
             if (!success) {
-                System.err.println("[CẢNH BÁO QUEUE] Hàng đợi dữ liệu bị đầy (10.000 bản ghi)! Đã bỏ qua 1 gói tin từ Agent: " 
+                System.err.println("[CẢNH BÁO QUEUE] Hàng đợi dữ liệu bị đầy! Đã bỏ qua 1 gói tin từ Agent: "
                         + (data != null ? data.getAgentId() : "N/A"));
             }
             return success;
@@ -29,13 +48,15 @@ public class DataQueueManager {
         }
     }
 
-    //Consumer (DataConsumerWorker) gọi hàm này để lấy dữ liệu ra xử lý
-    public MetricsMessageDto takeData() throws InterruptedException {
-        return queue.take(); // Lấy phần tử ra, chờ nếu Queue đang trống
+    // Consumer thứ `partition` gọi hàm này để lấy dữ liệu của phân vùng mình ra xử lý
+    public MetricsMessageDto takeData(int partition) throws InterruptedException {
+        return queues[partition].take(); // chờ nếu phân vùng đang trống
     }
 
-    //Lấy số lượng bản ghi hiện đang nằm trong hàng đợi
+    // Tổng số bản ghi đang nằm trong hàng đợi
     public int getQueueSize() {
-        return queue.size();
+        int n = 0;
+        for (BlockingQueue<MetricsMessageDto> q : queues) n += q.size();
+        return n;
     }
 }

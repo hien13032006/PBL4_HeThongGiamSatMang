@@ -46,6 +46,13 @@ public class Agent {
 
     private String qualityStatus; // "NORMAL", "WARNING", "CRITICAL"
 
+    // Tổng byte nhận/gửi do Agent đếm (tính từ lúc Agent khởi động), cập nhật mỗi gói METRICS
+    @Column(name = "total_rx_bytes")
+    private Long totalRxBytes;
+
+    @Column(name = "total_tx_bytes")
+    private Long totalTxBytes;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "admin_id")
     @JsonIgnore

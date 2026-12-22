@@ -13,6 +13,9 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class MetricsMessageDto {
 
+    /** Thông điệp nội bộ (không do Agent gửi): kết nối TCP của Agent đã đóng. */
+    public static final String TYPE_DISCONNECT = "_DISCONNECT";
+
     // Phân loại thông điệp: "REGISTER", "METRICS", hoặc "PING"
     private String type;
 

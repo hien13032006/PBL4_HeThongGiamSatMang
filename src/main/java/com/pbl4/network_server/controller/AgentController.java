@@ -3,6 +3,7 @@ package com.pbl4.network_server.controller;
 import com.pbl4.network_server.entity.Agent;
 import com.pbl4.network_server.repository.AgentRepository;
 import com.pbl4.network_server.service.AgentService;
+import com.pbl4.network_server.service.MetricsService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -16,7 +17,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api")
-@CrossOrigin(origins = "*")
 public class AgentController {
 
     @Autowired
@@ -24,6 +24,9 @@ public class AgentController {
 
     @Autowired
     private AgentRepository agentRepository;
+
+    @Autowired
+    private MetricsService metricsService;
 
     // Hàm kiểm tra quyền dùng chung cho Admin / Super Admin
     private boolean hasAccess(String agentId, Authentication auth) {
@@ -45,6 +48,15 @@ public class AgentController {
             return agentService.getAllAgents();
         }
         return agentRepository.findByAdminUsername(auth.getName());
+    }
+
+    // API 1b: Số liệu mới nhất của các Agent đang gửi dữ liệu (để trang Tổng quan hiện số ngay khi mở)
+    @GetMapping("/agents/live")
+    public Map<String, ?> getLiveMetrics(Authentication auth) {
+        return metricsService.latestSnapshot(getAllAgents(auth).stream()
+                .filter(a -> "ONLINE".equals(a.getStatus()))
+                .map(Agent::getAgentId)
+                .toList());
     }
 
     // API 2: Lấy 20 bản ghi lịch sử metrics mới nhất của 1 Agent -> URL: /api/metrics/{agentId}

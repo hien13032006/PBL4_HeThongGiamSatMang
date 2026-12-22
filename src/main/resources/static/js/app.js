@@ -11,16 +11,48 @@ let globalThresholds = {
     lossCritPercent: 5.0
 };
 
-// Khởi chạy khi DOM tải xong
+// Lần nạp đầu (ngưỡng + danh sách Agent + số liệu mới nhất), dùng chung với lần kết nối WebSocket đầu tiên
+let initialLoad = null;
+// Đã nạp danh sách Agent ít nhất 1 lần (tránh hiện "Chưa có Agent" khi dữ liệu chưa về)
+let agentsLoaded = false;
+
+// Khởi chạy khi DOM tải xong: tải song song rồi vẽ bảng một lần, đồng thời mở WebSocket luôn
 document.addEventListener('DOMContentLoaded', () => {
     initEventListeners();
-    fetchThresholdsConfig().then(() => {
-        fetchInitialAgents().then(() => {
-            connectWebSocket();
+    initialLoad = Promise.all([fetchThresholdsConfig(), fetchInitialAgents(false), fetchLiveMetrics()])
+        .then(([, , live]) => {
+            applyLiveMetrics(live);
+            renderDashboard();
         });
-    });
+    connectWebSocket();
     startClock();
 });
+
+// Số liệu mới nhất Server đang giữ, để bảng có số ngay thay vì 0.0 chờ gói WebSocket kế tiếp
+async function fetchLiveMetrics() {
+    try {
+        const response = await fetch('/api/agents/live');
+        return response.ok ? await response.json() : {};
+    } catch (err) {
+        return {};
+    }
+}
+
+function applyLiveMetrics(live) {
+    Object.entries(live || {}).forEach(([id, m]) => {
+        const existing = agentDataStore.get(id);
+        if (existing && existing.status === 'ONLINE') setMetricValues(existing, m);
+    });
+}
+
+function setMetricValues(existing, m) {
+    existing.rxRate = Number(m.rxRate || 0).toFixed(1);
+    existing.txRate = Number(m.txRate || 0).toFixed(1);
+    // null = mọi lần ping đều thất bại (mất gói 100%): hiển thị "-" thay vì 0 ms
+    existing.latency = (m.latency === null || m.latency === undefined) ? null : Math.round(m.latency);
+    existing.packetLoss = Number(m.packetLoss || 0).toFixed(1);
+    if (m.maxSpeed) existing.maxSpeed = m.maxSpeed;
+}
 
 function initEventListeners() {
     const themeBtn = document.getElementById('theme-toggle-btn');
@@ -47,6 +79,11 @@ function updateWsStatusUI(isConnected) {
     const container = document.getElementById('ws-status-container');
     if (!container) return;
 
+    if (isConnected === 'connecting') {
+        container.innerHTML = '<div class="ws-status-connected"><span>Đang kết nối…</span></div>';
+        return;
+    }
+
     const currentTime = new Date().toLocaleTimeString('vi-VN', { hour12: false });
 
     if (isConnected) {
@@ -56,7 +93,7 @@ function updateWsStatusUI(isConnected) {
                     <span class="dot-ping"></span>
                     <span class="dot-solid-green"></span>
                 </span>
-                <span>WebSocket · TCP :9999 · <span id="ws-live-time">${currentTime}</span></span>
+                <span>Đã kết nối · <span id="ws-live-time">${currentTime}</span></span>
             </div>
         `;
     } else {
@@ -115,8 +152,9 @@ function checkAgentQualityStatus(agent) {
     const packetLoss = parseFloat(agent.packetLoss || 0);
     const rxRate = parseFloat(agent.rxRate || 0);
     const txRate = parseFloat(agent.txRate || 0);
-    const maxSpeedMb = parseFloat(agent.maxSpeed || 125.0);
-    const usagePercent = ((rxRate + txRate) / maxSpeedMb) * 100.0;
+    // Liên kết full-duplex: lấy chiều lớn hơn; chưa biết tốc độ card mạng thì không xét băng thông
+    const maxSpeedMb = parseFloat(agent.maxSpeed || 0);
+    const usagePercent = maxSpeedMb > 0 ? (Math.max(rxRate, txRate) / maxSpeedMb) * 100.0 : 0;
 
     // KIỂM TRA MỨC CRITICAL
     const isCriticalLatency = latency >= globalThresholds.latencyCritMs;
@@ -140,13 +178,17 @@ function checkAgentQualityStatus(agent) {
 }
 
 // 2. Lấy danh sách Agent ban đầu từ CSDL qua REST API
-async function fetchInitialAgents() {
+async function fetchInitialAgents(render = true) {
     try {
         const response = await fetch('/api/agents');
         if (!response.ok) return;
 
         const agents = await response.json();
-        
+
+        // Bỏ các Agent không còn trong CSDL (bị xóa trong lúc mất kết nối WebSocket)
+        const ids = new Set(agents.map(a => a.agentId || a.id));
+        Array.from(agentDataStore.keys()).forEach(id => { if (!ids.has(id)) agentDataStore.delete(id); });
+
         agents.forEach(agent => {
             const id = agent.agentId || agent.id;
             const existing = agentDataStore.get(id) || {};
@@ -157,16 +199,17 @@ async function fetchInitialAgents() {
                 ipAddress: agent.ipAddress || 'N/A',
                 os: agent.os || 'N/A',
                 status: agent.status || 'OFFLINE',
-                maxSpeed: agent.maxSpeed || existing.maxSpeed || 125.0,
+                maxSpeed: agent.maxSpeed || null,
                 qualityStatus: agent.qualityStatus || existing.qualityStatus || 'NORMAL',
                 rxRate: existing.rxRate || '0.0',
                 txRate: existing.txRate || '0.0',
-                latency: existing.latency || 0,
+                latency: existing.latency ?? null,
                 packetLoss: existing.packetLoss || 0
             });
         });
 
-        renderDashboard();
+        agentsLoaded = true;
+        if (render) renderDashboard();
     } catch (err) {
         console.error("Lỗi kết nối REST API agents:", err);
     }
@@ -190,7 +233,8 @@ function subscribeToAgentMetrics(agentId) {
 
 // Kết nối WebSocket STOMP (cô lập theo từng Admin)
 function connectWebSocket() {
-    updateWsStatusUI(false);
+    // Lần đầu mở trang chỉ hiện "Đang kết nối…"; khi kết nối lại thì giữ trạng thái mất kết nối
+    if (!stompClient) updateWsStatusUI('connecting');
 
     if (typeof SockJS === 'undefined' || typeof Stomp === 'undefined') return;
 
@@ -210,11 +254,19 @@ function connectWebSocket() {
                 const upsertAgent = (agent) => {
                     const id = agent.agentId || agent.id;
                     if (!id) return;
+                    // Agent đã bị xóa -> bỏ khỏi danh sách
+                    if (agent.deleted) {
+                        agentDataStore.delete(id);
+                        return;
+                    }
                     let existing = agentDataStore.get(id);
                     if (existing) {
-                        existing.status = agent.status;
-                        if (agent.maxSpeed) existing.maxSpeed = agent.maxSpeed;
+                        if (agent.status) existing.status = agent.status;
+                        existing.maxSpeed = agent.maxSpeed || null;
                         if (agent.qualityStatus) existing.qualityStatus = agent.qualityStatus;
+                        if (agent.hostname) existing.hostname = agent.hostname;
+                        if (agent.ipAddress) existing.ipAddress = agent.ipAddress;
+                        if (agent.os) existing.os = agent.os;
                     } else {
                         agentDataStore.set(id, {
                             agentId: id,
@@ -222,11 +274,11 @@ function connectWebSocket() {
                             ipAddress: agent.ipAddress || 'N/A',
                             os: agent.os || 'N/A',
                             status: agent.status || 'ONLINE',
-                            maxSpeed: agent.maxSpeed || 125.0,
+                            maxSpeed: agent.maxSpeed || null,
                             qualityStatus: agent.qualityStatus || 'NORMAL',
                             rxRate: '0.0',
                             txRate: '0.0',
-                            latency: 0,
+                            latency: null,
                             packetLoss: 0
                         });
                     }
@@ -248,9 +300,12 @@ function connectWebSocket() {
             }
         });
 
-        // 2. Đăng ký kênh metrics riêng cho tất cả Agent thuộc Admin này
-        agentDataStore.forEach((_, agentId) => {
-            subscribeToAgentMetrics(agentId);
+        // 2. Lần đầu: chờ lần nạp ban đầu; kết nối lại: nạp lại danh sách (có thể đã đổi lúc mất kết nối).
+        //    Sau đó đăng ký kênh metrics của từng Agent
+        const reload = initialLoad || fetchInitialAgents();
+        initialLoad = null;
+        reload.then(() => {
+            agentDataStore.forEach((_, agentId) => subscribeToAgentMetrics(agentId));
         });
 
     }, function (error) {
@@ -274,7 +329,7 @@ function updateAgentMetric(data) {
             ipAddress: 'N/A',
             os: 'N/A',
             status: 'ONLINE',
-            maxSpeed: 125.0,
+            maxSpeed: null,
             qualityStatus: 'NORMAL'
         };
     }
@@ -286,11 +341,7 @@ function updateAgentMetric(data) {
 
     const m = data.metrics || data;
     if (m) {
-        existing.rxRate = Number(m.rxRate || 0).toFixed(1);
-        existing.txRate = Number(m.txRate || 0).toFixed(1);
-        existing.latency = Math.round(m.latency || 0);
-        existing.packetLoss = Number(m.packetLoss || 0).toFixed(1);
-        if (m.maxSpeed) existing.maxSpeed = m.maxSpeed;
+        setMetricValues(existing, m);
     }
 
     existing.status = 'ONLINE';
@@ -304,7 +355,8 @@ function updateAgentMetric(data) {
 function updateSingleAgentRow(agent) {
     const tr = document.getElementById(`row-agent-${agent.agentId}`);
     if (!tr) {
-        renderDashboard();
+        // Chỉ vẽ lại bảng khi dòng này đáng lẽ phải hiện (bị bộ lọc ẩn thì bỏ qua, tránh vẽ lại mỗi giây)
+        if (matchesFilters(agent)) renderDashboard();
         return;
     }
 
@@ -327,7 +379,7 @@ function updateSingleAgentRow(agent) {
     if (txCell) txCell.innerText = agent.txRate || '0.0';
 
     const latencyCell = tr.querySelector('.cell-latency');
-    if (latencyCell) latencyCell.innerText = agent.latency || 0;
+    if (latencyCell) latencyCell.innerText = agent.latency ?? '-';
 
     const lossCell = tr.querySelector('.cell-loss');
     if (lossCell) lossCell.innerText = (agent.packetLoss || 0) + '%';
@@ -357,8 +409,9 @@ function updateSummaryCards() {
             onlineCount++;
         } else {
             offlineCount++;
+            return; // Agent OFFLINE: không cộng băng thông cũ, không tính là "vượt ngưỡng"
         }
-        
+
         totalRx += parseFloat(agent.rxRate || 0);
 
         // Đọc chất lượng từ CSDL REST API hoặc hàm kiểm tra
@@ -414,17 +467,21 @@ function renderDashboard() {
         const isOnline = agent.status === 'ONLINE';
 
         // Lọc theo bộ lọc giao diện
-        if (filterIp && !agent.ipAddress.toLowerCase().includes(filterIp)) return;
-        if (filterOs && !agent.os.toLowerCase().includes(filterOs)) return;
-        if (filterStatus && agent.status !== filterStatus) return;
+        if (!matchesFilters(agent, filterIp, filterOs, filterStatus)) return;
 
         const tr = document.createElement('tr');
         tr.id = `row-agent-${agent.agentId}`;
+        // Bấm vào dòng để mở trang chi tiết của đúng Agent đó
+        tr.style.cursor = 'pointer';
+        tr.title = 'Xem chi tiết';
+        tr.addEventListener('click', () => {
+            window.location.href = 'chitietAgent.html?agentId=' + encodeURIComponent(agent.agentId);
+        });
 
         // 1. Xử lý các chỉ số số liệu 
         const rxText = isOnline ? (agent.rxRate !== undefined ? agent.rxRate : '0.0') : '-';
         const txText = isOnline ? (agent.txRate !== undefined ? agent.txRate : '0.0') : '-';
-        const latencyText = isOnline ? (agent.latency !== undefined ? agent.latency : 0) : '-';
+        const latencyText = isOnline ? (agent.latency ?? '-') : '-';
         const lossText = isOnline ? `${agent.packetLoss !== undefined ? agent.packetLoss : 0}%` : '-';
 
         // 2. Xử lý cột Chất lượng
@@ -447,15 +504,15 @@ function renderDashboard() {
             <td>
                 <div class="status-indicator">
                     <span class="dot-status ${isOnline ? 'dot-online' : 'dot-offline'}"></span>
-                    <span class="status-text-val" style="color: ${isOnline ? '#059669' : '#6b7280'}; font-weight: 600;">${agent.status}</span>
+                    <span class="status-text-val" style="color: ${isOnline ? '#059669' : '#6b7280'}; font-weight: 600;">${escapeHtml(agent.status)}</span>
                 </div>
             </td>
             <td>
-                <div style="font-weight: 700;">${agent.hostname || 'Unknown'}</div>
-                <div style="font-size: 12px; color: var(--text-secondary);">${agent.agentId}</div>
+                <div style="font-weight: 700;">${escapeHtml(agent.hostname || 'Unknown')}</div>
+                <div style="font-size: 12px; color: var(--text-secondary);">${escapeHtml(agent.agentId)}</div>
             </td>
-            <td style="font-family: monospace;">${agent.ipAddress || '-'}</td>
-            <td>${agent.os || '-'}</td>
+            <td style="font-family: monospace;">${escapeHtml(agent.ipAddress || '-')}</td>
+            <td>${escapeHtml(agent.os || '-')}</td>
             <td class="text-right cell-rx" style="font-weight: 600;">${rxText}</td>
             <td class="text-right cell-tx" style="font-weight: 600;">${txText}</td>
             <td class="text-right cell-latency" style="font-weight: 600;">${latencyText}</td>
@@ -465,6 +522,55 @@ function renderDashboard() {
 
         tbody.appendChild(tr);
     });
+
+    if (!tbody.children.length && agentsLoaded) renderEmptyState(tbody);
+}
+
+// Bảng trống: tài khoản chưa có Agent -> hướng dẫn kết nối; có Agent nhưng bị lọc hết -> nút xóa bộ lọc
+function renderEmptyState(tbody) {
+    const tr = document.createElement('tr');
+    tr.className = 'empty-row';
+    const td = document.createElement('td');
+    td.colSpan = 9;
+
+    if (agentDataStore.size === 0) {
+        const host = escapeHtml(location.hostname);
+        td.innerHTML = `
+            <div class="empty-state">
+                <div class="empty-title">Chưa có Agent nào</div>
+                <ol class="empty-steps">
+                    <li>Bấm <button type="button" class="empty-btn" id="empty-token-btn">Token</button> để lấy Agent Token của tài khoản.</li>
+                    <li>Chạy Agent trên máy cần giám sát với token đó và địa chỉ Server <code>${host}</code> (cổng TCP 9999).</li>
+                    <li>Agent kết nối thành công sẽ tự xuất hiện tại đây.</li>
+                </ol>
+            </div>`;
+        td.querySelector('#empty-token-btn').addEventListener('click', (e) => {
+            e.stopPropagation(); // không để sự kiện lan ra document làm đóng khung Token vừa mở
+            document.getElementById('account-token-btn')?.click();
+        });
+    } else {
+        td.innerHTML = `
+            <div class="empty-state">
+                <div class="empty-title">Không có Agent nào khớp bộ lọc</div>
+                <button type="button" class="empty-btn" id="empty-reset-btn">Xóa bộ lọc</button>
+            </div>`;
+        td.querySelector('#empty-reset-btn').addEventListener('click', resetFilters);
+    }
+
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+}
+
+function matchesFilters(agent, ip, os, status) {
+    if (ip === undefined) {
+        ip = (document.getElementById('filter-ip')?.value || '').toLowerCase().trim();
+        os = (document.getElementById('filter-os')?.value || '').toLowerCase();
+        status = document.getElementById('filter-status')?.value || '';
+    }
+    if (ip && !String(agent.ipAddress || '').toLowerCase().includes(ip)) return false;
+    if (os && !String(agent.os || '').toLowerCase().includes(os)) return false;
+    if (status && agent.status !== status) return false;
+    return true;
 }
 
 function resetFilters() {

@@ -14,7 +14,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/alerts")
-@CrossOrigin(origins = "*")
 public class AlertController {
 
     @Autowired
@@ -52,13 +51,22 @@ public class AlertController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(Map.of("error", "Chưa đăng nhập hoặc tài khoản không tồn tại!"));
         }
+        java.util.List<String> errors = alertService.validate(admin.getId(), newConfig);
+        if (!errors.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", String.join("; ", errors)));
+        }
         AlertThreshold updated = alertService.updateThresholdsForAdmin(admin.getId(), newConfig);
         return ResponseEntity.ok(updated);
     }
 
-    // 3. Lấy danh sách nhật ký cảnh báo vĩnh viễn từ CSDL
+    // 3. Nhật ký cảnh báo của tài khoản đang đăng nhập (SUPER_ADMIN xem toàn hệ thống)
     @GetMapping("/logs")
-    public ResponseEntity<?> getAlertLogs() {
-        return ResponseEntity.ok(alertService.getAlertLogs());
+    public ResponseEntity<?> getAlertLogs(Authentication auth) {
+        Admin admin = getCurrentAdmin(auth);
+        if (admin == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("error", "Chưa đăng nhập hoặc tài khoản không tồn tại!"));
+        }
+        return ResponseEntity.ok(alertService.getAlertLogs(admin));
     }
 }

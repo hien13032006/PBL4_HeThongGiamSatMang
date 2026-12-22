@@ -15,7 +15,9 @@ public class Admin {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true, length = 50)
+    // Tự đăng ký: tối đa 50 ký tự (kiểm tra ở AuthController); tài khoản Google dùng email làm
+    // username nên cột dài 254 (độ dài tối đa của email). DB cũ được nới cột lúc khởi động (SchemaUpgrade).
+    @Column(nullable = false, unique = true, length = 254)
     private String username;
 
     @Column(nullable = false, length = 255)

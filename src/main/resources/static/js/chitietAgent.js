@@ -3,8 +3,8 @@ let currentAgentId = null;
 let activeSubscription = null;
 let targetAgentIdToDelete = null;
 let bandwidthChart, latencyChart, packetRateChart, packetLossChart;
-const MAX_DATA_POINTS = 30; // ~60 giây dữ liệu real-time
-let currentMaxSpeedMb = 125.0; 
+const MAX_DATA_POINTS = 60; // 60 giây gần nhất (1 mẫu/giây)
+let currentMaxSpeedMb = null; // null = Agent chưa đọc được tốc độ card mạng
 
 // Biến lưu trữ thông số ngưỡng lấy từ CSDL (gán giá trị mặc định phòng trường hợp API chưa phản hồi)
 let alertThresholds = {
@@ -41,12 +41,12 @@ async function fetchThresholdConfigs() {
         const response = await fetch('/api/alerts/thresholds');
         if (response.ok) {
             const data = await response.json();
-            alertThresholds.bwWarnPercent = data.bwWarnPercent || 80.0;
-            alertThresholds.bwCritPercent = data.bwCritPercent || 95.0;
-            alertThresholds.latencyWarnMs = data.latencyWarnMs || 80.0;
-            alertThresholds.latencyCritMs = data.latencyCritMs || 150.0;
-            alertThresholds.lossWarnPercent = data.lossWarnPercent || 1.0;
-            alertThresholds.lossCritPercent = data.lossCritPercent || 5.0;
+            alertThresholds.bwWarnPercent = data.bwWarnPercent ?? 80.0;
+            alertThresholds.bwCritPercent = data.bwCritPercent ?? 95.0;
+            alertThresholds.latencyWarnMs = data.latencyWarnMs ?? 80.0;
+            alertThresholds.latencyCritMs = data.latencyCritMs ?? 150.0;
+            alertThresholds.lossWarnPercent = data.lossWarnPercent ?? 1.0;
+            alertThresholds.lossCritPercent = data.lossCritPercent ?? 5.0;
 
             // Cập nhật lại nhãn/đường ngưỡng trên đồ thị nếu đồ thị đã được khởi tạo
             updateChartThresholdLabels();
@@ -78,6 +78,11 @@ function updateWsStatusUI(isConnected) {
     const container = document.getElementById('ws-status-container');
     if (!container) return;
 
+    if (isConnected === 'connecting') {
+        container.innerHTML = '<div class="ws-status-connected"><span>Đang kết nối…</span></div>';
+        return;
+    }
+
     const currentTime = new Date().toLocaleTimeString('vi-VN', { hour12: false });
 
     if (isConnected) {
@@ -87,7 +92,7 @@ function updateWsStatusUI(isConnected) {
                     <span class="dot-ping"></span>
                     <span class="dot-solid-green"></span>
                 </span>
-                <span>WebSocket · TCP :9999 · <span id="ws-live-time">${currentTime}</span></span>
+                <span>Đã kết nối · <span id="ws-live-time">${currentTime}</span></span>
             </div>
         `;
     } else {
@@ -186,18 +191,24 @@ function initCharts() {
 async function fetchAgentsList() {
     try {
         const response = await fetch('/api/agents');
+        if (!response.ok) return;
         const agents = await response.json();
         const selectElem = document.getElementById('agent-select');
         
         if (agents.length === 0) {
             selectElem.innerHTML = `<option value="">Chưa có Agent nào</option>`;
+            currentAgentId = null;
+            resetCharts();
             return;
         }
 
-        selectElem.innerHTML = agents.map(a => `<option value="${a.agentId}">${a.hostname || a.agentId} (${a.ipAddress})</option>`).join('');
-        
-        // Tự động chọn Agent đầu tiên
-        selectAgent(agents[0].agentId);
+        selectElem.innerHTML = agents.map(a => `<option value="${escapeHtml(a.agentId)}">${escapeHtml(a.hostname || a.agentId)} (${escapeHtml(a.ipAddress)})</option>`).join('');
+
+        // Mở từ dashboard (?agentId=...) thì chọn đúng Agent đó, không thì giữ Agent đang xem / chọn Agent đầu tiên
+        const wanted = new URLSearchParams(window.location.search).get('agentId');
+        const pick = [wanted, currentAgentId].find(id => id && agents.some(a => a.agentId === id)) || agents[0].agentId;
+        selectElem.value = pick;
+        if (pick !== currentAgentId) selectAgent(pick);
     } catch (err) {
         console.error("Lỗi lấy danh sách agent:", err);
     }
@@ -209,15 +220,20 @@ async function selectAgent(agentId) {
     currentAgentId = agentId;
 
     try {
-        const response = await fetch(`/api/agents/${agentId}/summary`);
+        const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/summary`);
+        // Người dùng đã chọn Agent khác trong lúc chờ: bỏ kết quả cũ
+        if (agentId !== currentAgentId) return;
         if (response.ok) {
             const data = await response.json();
+            if (agentId !== currentAgentId) return;
             
             // Cập nhật maxSpeedMBps của Agent hiện tại
             if (data.maxSpeedMBps && data.maxSpeedMBps > 0) {
                 currentMaxSpeedMb = data.maxSpeedMBps;
             } else if (data.agent && data.agent.maxSpeed) {
                 currentMaxSpeedMb = data.agent.maxSpeed;
+            } else {
+                currentMaxSpeedMb = null;
             }
             
             renderAgentDataFromDB(data);
@@ -243,11 +259,11 @@ function renderAgentDataFromDB(data) {
     if (agent) {
         document.getElementById('info-hostname').innerText = agent.hostname || 'N/A';
         document.getElementById('info-agent-id').innerText = agent.agentId || 'N/A';
-        document.getElementById('info-ip').innerText = agent.ipAddress || '127.0.0.1';
-        document.getElementById('info-mac').innerText = agent.macAddress || '00:00:00:00:00:00';
-        document.getElementById('info-os').innerText = agent.os || 'N/A';
-        document.getElementById('info-nic').innerText = agent.nicName || 'Wi-Fi';
-        document.getElementById('info-last-seen').innerText = agent.lastSeen ? agent.lastSeen.replace('T', ' ') : '--';
+        document.getElementById('info-ip').innerText = agent.ipAddress || '--';
+        document.getElementById('info-mac').innerText = agent.macAddress || '--';
+        document.getElementById('info-os').innerText = agent.os || '--';
+        document.getElementById('info-nic').innerText = agent.nicName || '--';
+        document.getElementById('info-last-seen').innerText = formatLastSeen(agent.lastSeen);
 
         const dot = document.getElementById('info-status-dot');
         if (dot) {
@@ -255,9 +271,9 @@ function renderAgentDataFromDB(data) {
         }
     }
 
-    // 1. Nếu Agent OFFLINE -> Ép các chỉ số tổng về 0.00 GB
-    document.getElementById('metric-total-rx').innerText = (isOnline ? (data.totalRxGB || '0.00') : '0.00') + ' GB';
-    document.getElementById('metric-total-tx').innerText = (isOnline ? (data.totalTxGB || '0.00') : '0.00') + ' GB';
+    // 1. Tổng dung lượng: giá trị cuối cùng Agent báo về (vẫn giữ khi Agent OFFLINE)
+    if (data.totalRxGB !== undefined) document.getElementById('metric-total-rx').innerText = Number(data.totalRxGB || 0).toFixed(2) + ' GB';
+    if (data.totalTxGB !== undefined) document.getElementById('metric-total-tx').innerText = Number(data.totalTxGB || 0).toFixed(2) + ' GB';
 
     // 2. Xử lý các thẻ metric chi tiết
     if (isOnline && m) {
@@ -268,27 +284,49 @@ function renderAgentDataFromDB(data) {
         document.getElementById('metric-tx-rate').innerText = `${txMb} MB/s`;
         document.getElementById('metric-rx-packets').innerHTML = `${m.rxPacketRate || 0} <span class="unit">packets/s</span>`;
         document.getElementById('metric-tx-packets').innerHTML = `${m.txPacketRate || 0} <span class="unit">packets/s</span>`;
-        const latencyFormatted = Number(m.latency || 0).toFixed(2);
-        document.getElementById('metric-latency').innerHTML = `${latencyFormatted} <span class="unit">ms</span>`;
-        if (document.getElementById('metric-loss-probe')) {
-            document.getElementById('metric-loss-probe').innerHTML = `${(m.packetLoss || 0).toFixed(1)}% <span class="sub-probe">(20/20)</span>`;
-        }
+        showLatencyAndLoss(m);
     } else {
         // OFFLINE: Đưa tất cả các thẻ chỉ số về 0 hết
         document.getElementById('metric-rx-rate').innerText = `0.00 MB/s`;
         document.getElementById('metric-tx-rate').innerText = `0.00 MB/s`;
         document.getElementById('metric-rx-packets').innerHTML = `0 <span class="unit">packets/s</span>`;
         document.getElementById('metric-tx-packets').innerHTML = `0 <span class="unit">packets/s</span>`;
-        document.getElementById('metric-latency').innerHTML = `0.00 <span class="unit">ms</span>`;
+        document.getElementById('metric-latency').innerHTML = `-- <span class="unit">ms</span>`;
         if (document.getElementById('metric-loss-probe')) {
-            document.getElementById('metric-loss-probe').innerHTML = `0.0% <span class="sub-probe">(0/20)</span>`;
+            document.getElementById('metric-loss-probe').innerText = `--`;
         }
     }
 }
 
+// Độ trễ null nghĩa là mọi lần ping đều thất bại: hiện "--" thay vì 0 ms
+function showLatencyAndLoss(m) {
+    const hasLatency = m.latency !== null && m.latency !== undefined;
+    const latencyText = hasLatency ? Number(m.latency).toFixed(2) : '--';
+    document.getElementById('metric-latency').innerHTML = `${latencyText} <span class="unit">ms</span>`;
+    const lossElem = document.getElementById('metric-loss-probe');
+    if (lossElem) {
+        lossElem.innerText = (m.packetLoss === null || m.packetLoss === undefined)
+            ? '--' : `${Number(m.packetLoss).toFixed(1)}%`;
+    }
+}
+
+// "2026-12-20T22:10:05.123456789" (LocalDateTime) hoặc Date -> "20/12/2026 22:10:05"
+function formatLastSeen(value) {
+    if (!value) return '--';
+    let d = value instanceof Date ? value : null;
+    if (!d) {
+        const m = String(value).match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})/);
+        if (!m) return String(value);
+        d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+    }
+    const p = n => String(n).padStart(2, '0');
+    return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
 // Kết nối WebSocket
 function connectWebSocket() {
-    updateWsStatusUI(false);
+    // Lần đầu mở trang chỉ hiện "Đang kết nối…"; khi kết nối lại thì giữ trạng thái mất kết nối
+    if (!stompClient) updateWsStatusUI('connecting');
 
     const socket = new SockJS('/ws-network-monitor');
     stompClient = Stomp.over(socket);
@@ -300,10 +338,43 @@ function connectWebSocket() {
         if (currentAgentId) {
             subscribeAgentTopic(currentAgentId);
         }
+
+        // Trạng thái Agent thay đổi (OFFLINE, đổi IP...) hoặc Agent bị xóa
+        stompClient.subscribe('/user/queue/agents', function (output) {
+            let agent;
+            try { agent = JSON.parse(output.body); } catch (_) { return; }
+            if (!agent || agent.agentId !== currentAgentId) {
+                const sel = document.getElementById('agent-select');
+                const listed = agent && Array.from(sel.options).some(o => o.value === agent.agentId);
+                if (agent && !agent.deleted && !listed) fetchAgentsList();          // Agent mới: thêm vào danh sách
+                if (agent && agent.deleted && listed) {                            // Agent khác bị xóa: bỏ khỏi danh sách
+                    Array.from(sel.options).filter(o => o.value === agent.agentId).forEach(o => o.remove());
+                }
+                return;
+            }
+            if (agent.deleted) {
+                if (typeof showToast === 'function') showToast('Agent đang xem đã bị xóa.', 'warning');
+                currentAgentId = null;
+                fetchAgentsList();
+                return;
+            }
+            setStatusDot(agent.status === 'ONLINE');
+            if (agent.ipAddress) document.getElementById('info-ip').innerText = agent.ipAddress;
+            if (agent.nicName) document.getElementById('info-nic').innerText = agent.nicName;
+            if (agent.lastSeen) document.getElementById('info-last-seen').innerText = formatLastSeen(agent.lastSeen);
+            if (agent.status !== 'ONLINE') {
+                renderAgentDataFromDB({ agent, latestMetrics: null });
+            }
+        });
     }, function () {
         updateWsStatusUI(false);
         setTimeout(connectWebSocket, 5000);
     });
+}
+
+function setStatusDot(isOnline) {
+    const dot = document.getElementById('info-status-dot');
+    if (dot) dot.className = `profile-badge-status ${isOnline ? 'online' : 'offline'}`;
 }
 
 function subscribeAgentTopic(agentId) {
@@ -324,6 +395,8 @@ function pushMetricToCharts(data) {
     if (!data || !data.metrics) return;
     const m = data.metrics;
     const timeLabel = new Date().toLocaleTimeString('vi-VN', { hour12: false });
+    // Mỗi gói METRICS cũng là một lần Agent hoạt động
+    document.getElementById('info-last-seen').innerText = formatLastSeen(new Date());
 
     if (m.maxSpeed && m.maxSpeed > 0) {
         currentMaxSpeedMb = m.maxSpeed;
@@ -337,17 +410,15 @@ function pushMetricToCharts(data) {
     document.getElementById('metric-rx-packets').innerHTML = `${m.rxPacketRate || 0} <span class="unit">packets/s</span>`;
     document.getElementById('metric-tx-packets').innerHTML = `${m.txPacketRate || 0} <span class="unit">packets/s</span>`;
     
-    const latencyFormatted = Number(m.latency || 0).toFixed(2);
-    document.getElementById('metric-latency').innerHTML = `${latencyFormatted} <span class="unit">ms</span>`;
-    if (document.getElementById('metric-loss-probe')) {
-        document.getElementById('metric-loss-probe').innerHTML = `${(m.packetLoss || 0).toFixed(1)}% <span class="sub-probe">(20/20)</span>`;
-    }
+    showLatencyAndLoss(m);
+    setStatusDot(true);
 
     // TÍNH TOÁN CÁC ĐƯỜNG NGƯỠNG ĐỘNG DỰA TRÊN CSDL VÀ MAX SPEED CARD MẠNG
-    const bwWarnVal = Number((currentMaxSpeedMb * (alertThresholds.bwWarnPercent / 100.0)).toFixed(2));
-    const bwCritVal = Number((currentMaxSpeedMb * (alertThresholds.bwCritPercent / 100.0)).toFixed(2));
+    // Chưa biết tốc độ card mạng -> không vẽ đường ngưỡng băng thông (null = bỏ trống điểm)
+    const bwWarnVal = currentMaxSpeedMb ? Number((currentMaxSpeedMb * (alertThresholds.bwWarnPercent / 100.0)).toFixed(2)) : null;
+    const bwCritVal = currentMaxSpeedMb ? Number((currentMaxSpeedMb * (alertThresholds.bwCritPercent / 100.0)).toFixed(2)) : null;
     addPoint(bandwidthChart, timeLabel, [rxMb, txMb, bwWarnVal, bwCritVal]);
-    addPoint(latencyChart, timeLabel, [m.latency || 0, alertThresholds.latencyWarnMs, alertThresholds.latencyCritMs]);
+    addPoint(latencyChart, timeLabel, [m.latency ?? null, alertThresholds.latencyWarnMs, alertThresholds.latencyCritMs]);
     addPoint(packetRateChart, timeLabel, [m.rxPacketRate || 0, m.txPacketRate || 0]);
     addPoint(packetLossChart, timeLabel, [m.packetLoss || 0, alertThresholds.lossWarnPercent, alertThresholds.lossCritPercent]);
 }
@@ -426,7 +497,7 @@ function executeDeleteAgent() {
         confirmBtn.innerText = "Đang xóa...";
     }
 
-    fetch(`/api/agents/${targetAgentIdToDelete}`, {
+    fetch(`/api/agents/${encodeURIComponent(targetAgentIdToDelete)}`, {
         method: 'DELETE',
         headers: {
             'Content-Type': 'application/json'
@@ -434,15 +505,16 @@ function executeDeleteAgent() {
     })
     .then(response => {
         if (response.ok) {
+            const deletedId = targetAgentIdToDelete;   // closeDeleteModal() đặt biến này về null
             closeDeleteModal();
             // Lưu thông báo vào sessionStorage trước khi chuyển trang
-            sessionStorage.setItem("toast_msg", `Đã xóa Agent ${targetAgentIdToDelete} thành công!`);
+            sessionStorage.setItem("toast_msg", `Đã xóa Agent ${deletedId} thành công!`);
             sessionStorage.setItem("toast_type", "success");
             
             // Chuyển hướng ngay lập tức về trang Tổng quan
             window.location.href = "index.html";
         } else {
-            return response.json().then(data => {
+            return response.json().catch(() => ({})).then(data => {
                 throw new Error(data.message || data.error || "Xóa Agent thất bại!");
             });
         }

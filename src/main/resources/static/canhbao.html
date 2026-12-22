@@ -2,12 +2,14 @@
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
+    <link rel="icon" href="data:,">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Cảnh báo - NetWatch System</title>
     <link rel="stylesheet" href="css/style.css">
     <style>
        
     </style>
+    <script src="js/csrf.js"></script>
 </head>
 <body>
 
@@ -16,7 +18,7 @@
         <div>
             <!-- Logo Brand -->
             <div class="brand-container">
-                <span class="brand-logo">NetTraffic</span>
+                <span class="brand-logo">NetWatch</span>
                 <p class="brand-sub">Hệ thống giám sát lưu lượng mạng</p>
             </div>
 
@@ -42,7 +44,7 @@
                         <svg class="icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path></svg>
                         <span>Cảnh báo</span>
                     </div>
-                    <span id="alert-count-badge" class="badge-red">0</span>
+                    <span id="alert-count-badge" class="badge-red" style="display:none">0</span>
                 </a>
             </nav>
         </div>
@@ -85,7 +87,7 @@
                                         <input type="number" id="bwWarnPercent" value="80" min="1" max="100">
                                         <span class="unit">% NIC</span>
                                         <span class="sep">trong</span>
-                                        <input type="number" id="bwWarnDuration" value="5" min="1" class="input-sm">
+                                        <input type="number" id="bwWarnDuration" value="5" min="1" max="10" class="input-sm">
                                         <span class="unit">phút</span>
                                     </div>
                                 </div>
@@ -97,7 +99,7 @@
                                         <input type="number" id="latencyWarnMs" value="80">
                                         <span class="unit">ms</span>
                                         <span class="sep">trong</span>
-                                        <input type="number" id="latencyWarnDuration" value="3" min="1" class="input-sm">
+                                        <input type="number" id="latencyWarnDuration" value="3" min="1" max="10" class="input-sm">
                                         <span class="unit">phút</span>
                                     </div>
                                 </div>
@@ -109,7 +111,7 @@
                                         <input type="number" id="lossWarnPercent" step="0.1" value="1.0">
                                         <span class="unit">%</span>
                                         <span class="sep">trong</span>
-                                        <input type="number" id="lossWarnDuration" value="2" min="1" class="input-sm">
+                                        <input type="number" id="lossWarnDuration" value="2" min="1" max="10" class="input-sm">
                                         <span class="unit">phút</span>
                                     </div>
                                 </div>
@@ -132,7 +134,7 @@
                                         <input type="number" id="bwCritPercent" value="95" min="1" max="100">
                                         <span class="unit">% NIC</span>
                                         <span class="sep">trong</span>
-                                        <input type="number" id="bwCritDuration" value="3" min="1" class="input-sm">
+                                        <input type="number" id="bwCritDuration" value="3" min="1" max="10" class="input-sm">
                                         <span class="unit">phút</span>
                                     </div>
                                 </div>
@@ -144,7 +146,7 @@
                                         <input type="number" id="latencyCritMs" value="150">
                                         <span class="unit">ms</span>
                                         <span class="sep">trong</span>
-                                        <input type="number" id="latencyCritDuration" value="2" min="1" class="input-sm">
+                                        <input type="number" id="latencyCritDuration" value="2" min="1" max="10" class="input-sm">
                                         <span class="unit">phút</span>
                                     </div>
                                 </div>
@@ -156,7 +158,7 @@
                                         <input type="number" id="lossCritPercent" step="0.1" value="5.0">
                                         <span class="unit">%</span>
                                         <span class="sep">trong</span>
-                                        <input type="number" id="lossCritDuration" value="1" min="1" class="input-sm">
+                                        <input type="number" id="lossCritDuration" value="1" min="1" max="10" class="input-sm">
                                         <span class="unit">phút</span>
                                     </div>
                                 </div>
@@ -167,7 +169,14 @@
                                         <span>></span>
                                         <input type="number" id="lossCritImmediate" step="0.1" value="10.0">
                                         <span class="unit">%</span>
-                                        <span class="sub-note">(Báo ngay tức thời)</span>
+                                    </div>
+                                </div>
+                                <div class="form-group-item">
+                                    <label>Tốc độ gói bất thường</label>
+                                    <div class="input-inline">
+                                        <span>></span>
+                                        <input type="number" id="ppsCritThreshold" step="1" min="1" value="30000">
+                                        <span class="unit">gói/s</span>
                                     </div>
                                 </div>
                             </div>
@@ -194,5 +203,6 @@
 <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/stomp.js/2.3.3/stomp.min.js"></script>
 <script src="js/toast.js"></script>
+    <script src="js/account.js"></script>
 </body>
 </html>

@@ -22,7 +22,8 @@ public class DataConsumerWorker {
     private MetricsService metricsService;
 
     // Số lượng Worker Threads xử lý song song
-    private static final int WORKER_COUNT = 4;
+    // Mỗi Consumer phụ trách 1 phân vùng của hàng đợi (xem DataQueueManager)
+    private static final int WORKER_COUNT = DataQueueManager.PARTITIONS;
     private final ExecutorService workerPool = Executors.newFixedThreadPool(WORKER_COUNT);
     private volatile boolean isRunning = true;
 
@@ -30,16 +31,17 @@ public class DataConsumerWorker {
     public void startConsuming() {
         // Khởi tạo các Worker Threads xử lý dữ liệu đồng thời
         for (int i = 0; i < WORKER_COUNT; i++) {
-            workerPool.submit(this::consumeTask);
+            final int partition = i;
+            workerPool.submit(() -> consumeTask(partition));
         }
         System.out.println("[DataConsumerWorker] Đã khởi tạo " + WORKER_COUNT + " luồng Consumer xử lý hàng đợi.");
     }
 
-    private void consumeTask() {
+    private void consumeTask(int partition) {
         while (isRunning && !Thread.currentThread().isInterrupted()) {
             try {
                 // Lấy dữ liệu từ BlockingQueue (Chờ nếu Queue trống)
-                MetricsMessageDto data = queueManager.takeData();
+                MetricsMessageDto data = queueManager.takeData(partition);
                 
                 if (data != null) {
                     // Xử lý lưu Database, cập nhật LastSeen và bắn WebSocket

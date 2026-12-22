@@ -2,6 +2,7 @@
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
+    <link rel="icon" href="data:,">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>NetWatch - Lịch sử Metrics</title>
 
@@ -14,6 +15,7 @@
 
     <!-- Custom CSS thuần (dùng chung) -->
     <link rel="stylesheet" href="css/style.css">
+    <script src="js/csrf.js"></script>
 </head>
 <body class="light">
 
@@ -47,7 +49,7 @@
                         <svg class="icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path></svg>
                         <span>Cảnh báo</span>
                     </div>
-                    <span id="alert-count-badge" class="badge-red">0</span>
+                    <span id="alert-count-badge" class="badge-red" style="display:none">0</span>
                 </a>
             </nav>
         </div>
@@ -148,8 +150,7 @@
 
     <!-- Script xử lý trang Lịch sử -->
     <script src="js/lichsu.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/stomp.js/2.3.3/stomp.min.js"></script>
     <script src="js/toast.js"></script>
+    <script src="js/account.js"></script>
 </body>
 </html>
