@@ -13,6 +13,12 @@ let globalThresholds = {
 
 // Lần nạp đầu (ngưỡng + danh sách Agent + số liệu mới nhất), dùng chung với lần kết nối WebSocket đầu tiên
 let initialLoad = null;
+// Sắp xếp bảng: mặc định theo hostname (thứ tự cố định, không nhảy khi trạng thái đổi).
+// Bấm tiêu đề cột -> xếp theo cột đó ĐÚNG MỘT LẦN tại thời điểm bấm rồi giữ nguyên thứ tự (frozenOrder).
+let sortState = { key: 'hostname', dir: 1 };
+let frozenOrder = null;          // Map agentId -> vị trí; null = đang xếp theo hostname
+let onlyExceeded = false;        // bấm thẻ "Agent vượt ngưỡng" để chỉ hiện Agent Warning/Critical
+
 // Đã nạp danh sách Agent ít nhất 1 lần (tránh hiện "Chưa có Agent" khi dữ liệu chưa về)
 let agentsLoaded = false;
 
@@ -69,6 +75,95 @@ function initEventListeners() {
 
     const resetBtn = document.getElementById('reset-filter-btn');
     if (resetBtn) resetBtn.addEventListener('click', resetFilters);
+
+    const exceededCard = document.getElementById('card-exceeded');
+    if (exceededCard) exceededCard.addEventListener('click', () => {
+        onlyExceeded = !onlyExceeded;
+        renderDashboard();
+    });
+
+    document.querySelectorAll('th[data-sort]').forEach(th => {
+        th.title = 'Bấm để sắp xếp';
+        th.addEventListener('click', () => sortBy(th.dataset.sort));
+    });
+}
+
+// Mức chất lượng để lọc / sắp xếp (OFFLINE thấp nhất)
+function agentQuality(agent) {
+    if (agent.status !== 'ONLINE') return 'OFFLINE';
+    return (agent.qualityStatus || checkAgentQualityStatus(agent) || 'NORMAL').toUpperCase();
+}
+
+const QUALITY_RANK = { CRITICAL: 3, WARNING: 2, NORMAL: 1, OFFLINE: 0 };
+const TEXT_SORT_KEYS = ['hostname', 'ip', 'os'];
+
+function ipValue(ip) {
+    const parts = String(ip || '').split('.').map(Number);
+    if (parts.length !== 4 || parts.some(isNaN)) return Number.MAX_SAFE_INTEGER;
+    return ((parts[0] * 256 + parts[1]) * 256 + parts[2]) * 256 + parts[3];
+}
+
+function compareHostname(a, b) {
+    return String(a.hostname || '').localeCompare(String(b.hostname || ''), 'vi', { numeric: true, sensitivity: 'base' });
+}
+
+function sortValue(agent, key) {
+    switch (key) {
+        case 'status': return agent.status === 'ONLINE' ? 1 : 0;
+        case 'ip': return ipValue(agent.ipAddress);
+        case 'os': return String(agent.os || '').toLowerCase();
+        case 'rx': return agent.status === 'ONLINE' ? parseFloat(agent.rxRate || 0) : -1;
+        case 'tx': return agent.status === 'ONLINE' ? parseFloat(agent.txRate || 0) : -1;
+        case 'latency': return agent.status === 'ONLINE' && agent.latency !== null && agent.latency !== undefined ? Number(agent.latency) : -1;
+        case 'loss': return agent.status === 'ONLINE' ? parseFloat(agent.packetLoss || 0) : -1;
+        case 'quality': return QUALITY_RANK[agentQuality(agent)] ?? 0;
+        default: return 0;
+    }
+}
+
+function compareBy(key, dir) {
+    return (a, b) => {
+        if (key === 'hostname') return dir * compareHostname(a, b);
+        const va = sortValue(a, key), vb = sortValue(b, key);
+        const diff = typeof va === 'string' ? va.localeCompare(vb) : va - vb;
+        return diff !== 0 ? dir * diff : compareHostname(a, b);
+    };
+}
+
+// Bấm tiêu đề cột: lần đầu xếp theo hướng tự nhiên (chữ A→Z, số lớn trước), bấm lại thì đảo chiều
+function sortBy(key) {
+    const defaultDir = TEXT_SORT_KEYS.includes(key) ? 1 : -1;
+    const dir = sortState.key === key ? -sortState.dir : defaultDir;
+    sortState = { key, dir };
+    if (key === 'hostname') {
+        frozenOrder = null; // theo tên thì thứ tự vốn đã cố định
+    } else {
+        const sorted = Array.from(agentDataStore.values()).sort(compareBy(key, dir));
+        frozenOrder = new Map(sorted.map((a, i) => [a.agentId, i]));
+    }
+    renderDashboard();
+}
+
+function orderedAgents() {
+    const list = Array.from(agentDataStore.values());
+    if (!frozenOrder) return list.sort(compareBy('hostname', sortState.dir));
+    // Agent mới xuất hiện sau lúc bấm sắp xếp: xếp cuối, theo tên
+    return list.sort((a, b) => {
+        const ia = frozenOrder.get(a.agentId), ib = frozenOrder.get(b.agentId);
+        if (ia !== undefined && ib !== undefined) return ia - ib;
+        if (ia !== undefined) return -1;
+        if (ib !== undefined) return 1;
+        return compareHostname(a, b);
+    });
+}
+
+function updateSortIndicators() {
+    document.querySelectorAll('th[data-sort]').forEach(th => {
+        th.classList.toggle('sort-active', th.dataset.sort === sortState.key);
+        th.dataset.dir = th.dataset.sort === sortState.key ? (sortState.dir > 0 ? 'asc' : 'desc') : '';
+    });
+    const card = document.getElementById('card-exceeded');
+    if (card) card.classList.toggle('active', onlyExceeded);
 }
 
 function toggleDarkMode() {
@@ -402,6 +497,7 @@ function updateSummaryCards() {
     let onlineCount = 0;
     let offlineCount = 0;
     let totalRx = 0;
+    let totalTx = 0;
     let exceededCount = 0; // Tổng số Agent vượt ngưỡng (CRITICAL + WARNING)
 
     agentDataStore.forEach(agent => {
@@ -413,6 +509,7 @@ function updateSummaryCards() {
         }
 
         totalRx += parseFloat(agent.rxRate || 0);
+        totalTx += parseFloat(agent.txRate || 0);
 
         // Đọc chất lượng từ CSDL REST API hoặc hàm kiểm tra
         const quality = (agent.qualityStatus || checkAgentQualityStatus(agent) || 'NORMAL').toUpperCase();
@@ -435,9 +532,12 @@ function updateSummaryCards() {
     const elOffline = document.getElementById('metric-offline');
     if (elOffline) elOffline.innerText = offlineCount;
 
-    // 4. Băng thông RX tổng
+    // 4. Tổng băng thông (RX + TX); rê chuột để xem riêng từng chiều
     const elRx = document.getElementById('metric-rx-total');
-    if (elRx) elRx.innerText = totalRx.toFixed(1) + ' MB/s';
+    if (elRx) {
+        elRx.innerText = (totalRx + totalTx).toFixed(1);
+        elRx.title = 'RX ' + totalRx.toFixed(1) + ' MB/s · TX ' + totalTx.toFixed(1) + ' MB/s';
+    }
 
     // 5. Cập nhật thẻ Agent vượt ngưỡng
     const elExceeded = document.getElementById('metric-warning');
@@ -462,8 +562,9 @@ function renderDashboard() {
     const filterStatus = filterStatusVal ? filterStatusVal.value : '';
 
     updateSummaryCards();
+    updateSortIndicators();
 
-    agentDataStore.forEach(agent => {
+    orderedAgents().forEach(agent => {
         const isOnline = agent.status === 'ONLINE';
 
         // Lọc theo bộ lọc giao diện
@@ -508,8 +609,7 @@ function renderDashboard() {
                 </div>
             </td>
             <td>
-                <div style="font-weight: 700;">${escapeHtml(agent.hostname || 'Unknown')}</div>
-                <div style="font-size: 12px; color: var(--text-secondary);">${escapeHtml(agent.agentId)}</div>
+                <div style="font-weight: 700;" title="Agent ID: ${escapeHtml(agent.agentId)}">${escapeHtml(agent.hostname || 'Unknown')}</div>
             </td>
             <td style="font-family: monospace;">${escapeHtml(agent.ipAddress || '-')}</td>
             <td>${escapeHtml(agent.os || '-')}</td>
@@ -570,6 +670,7 @@ function matchesFilters(agent, ip, os, status) {
     if (ip && !String(agent.ipAddress || '').toLowerCase().includes(ip)) return false;
     if (os && !String(agent.os || '').toLowerCase().includes(os)) return false;
     if (status && agent.status !== status) return false;
+    if (onlyExceeded && !['CRITICAL', 'WARNING'].includes(agentQuality(agent))) return false;
     return true;
 }
 
@@ -583,6 +684,7 @@ function resetFilters() {
     const statusSelect = document.getElementById('filter-status');
     if (statusSelect) statusSelect.value = '';
 
+    onlyExceeded = false;
     renderDashboard();
 }
 

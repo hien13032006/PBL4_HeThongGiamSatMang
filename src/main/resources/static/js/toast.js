@@ -4,18 +4,38 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshAlertBadge();
 });
 
-// Huy hiệu đỏ ở mục "Cảnh báo": số cảnh báo trong 24 giờ qua (ẩn khi không có)
+// Huy hiệu đỏ ở mục "Cảnh báo": số cảnh báo CHƯA XEM, tức mới hơn lần cuối mở trang Cảnh báo.
+// Mở trang Cảnh báo thì đánh dấu đã xem hết và huy hiệu ẩn đi.
+const ALERT_SEEN_KEY = 'netwatch.alertsSeenAt';
+const onAlertPage = () => /canhbao\.html$/.test(location.pathname);
+
+function getAlertsSeenAt() {
+    const v = parseInt(localStorage.getItem(ALERT_SEEN_KEY), 10);
+    if (Number.isFinite(v)) return v;
+    const now = Date.now();               // Lần đầu dùng: bắt đầu đếm từ bây giờ
+    localStorage.setItem(ALERT_SEEN_KEY, String(now));
+    return now;
+}
+
+function markAlertsSeen() {
+    localStorage.setItem(ALERT_SEEN_KEY, String(Date.now()));
+}
+
 function setAlertBadge(logs) {
     const badge = document.getElementById('alert-count-badge');
     if (!badge) return;
-    const since = Date.now() - 24 * 3600 * 1000;
-    const recent = (logs || []).filter(l => {
+    if (onAlertPage()) markAlertsSeen();
+    const seenAt = getAlertsSeenAt();
+    const list = logs || [];
+    const unseen = list.filter(l => {
         const t = parseServerTime(l.createdAt);
-        return t && t.getTime() >= since;
+        return t && t.getTime() > seenAt;
     }).length;
-    badge.innerText = recent >= 50 ? '50+' : String(recent);
-    badge.style.display = recent > 0 ? '' : 'none';
-    badge.title = 'Số cảnh báo trong 24 giờ qua';
+    // API chỉ trả 50 cảnh báo mới nhất: nếu cả 50 đều chưa xem thì thực tế có thể nhiều hơn
+    const label = (unseen >= 50 && list.length >= 50) ? '50+' : String(unseen);
+    badge.innerText = label;
+    badge.style.display = unseen > 0 ? '' : 'none';
+    badge.title = unseen > 0 ? (label === '50+' ? 'Hơn 50' : label) + ' cảnh báo mới kể từ lần xem trước' : '';
 }
 
 async function refreshAlertBadge() {

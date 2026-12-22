@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <link rel="icon" href="data:,">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>NetworkTraffic</title>
+    <title>NetWatch - Tổng quan</title>
 
     <!-- SockJS & STOMP cho WebSocket -->
     <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
@@ -94,14 +94,14 @@
                 </div>
 
                 <div class="card">
-                    <div class="card-label">Băng thông RX tổng</div>
-                    <div id="metric-rx-total" class="card-value">0.0 MB/s</div>
+                    <div class="card-label">Tổng băng thông (MB/s)</div>
+                    <div id="metric-rx-total" class="card-value">0.0</div>
                 </div>
 
-                <div class="card">
-                    <div class="card-label">Agent vượt ngưỡng</div>
+                <button type="button" id="card-exceeded" class="card card-clickable" title="Bấm để chỉ hiện các Agent vượt ngưỡng">
+                    <div class="card-label">Agent vượt ngưỡng <span class="card-filter-tag">· đang lọc</span></div>
                     <div id="metric-warning" class="card-value text-red">0</div>
-                </div>
+                </button>
             </div>
 
             <!-- Filter Bar -->
@@ -137,20 +137,20 @@
             </div>
 
             <!-- Agent Data Table -->
-            <div class="table-card">
-                <div class="table-wrapper">
+            <div class="table-card table-card-page">
+                <div class="table-wrapper table-wrapper-page">
                     <table class="data-table">
                         <thead>
                             <tr>
-                                <th>Trạng thái</th>
-                                <th>Hostname</th>
-                                <th>IP</th>
-                                <th>Hệ điều hành</th>
-                                <th class="text-right">RX (MB/s)</th>
-                                <th class="text-right">TX (MB/s)</th>
-                                <th class="text-right">Latency (ms)</th>
-                                <th class="text-right">Packet Loss</th>
-                                <th class="text-center">Chất lượng</th>
+                                <th data-sort="status">Trạng thái</th>
+                                <th data-sort="hostname">Hostname</th>
+                                <th data-sort="ip">IP</th>
+                                <th data-sort="os">Hệ điều hành</th>
+                                <th data-sort="rx" class="text-right">RX (MB/s)</th>
+                                <th data-sort="tx" class="text-right">TX (MB/s)</th>
+                                <th data-sort="latency" class="text-right">Latency (ms)</th>
+                                <th data-sort="loss" class="text-right">Packet Loss</th>
+                                <th data-sort="quality" class="text-center">Chất lượng</th>
                             </tr>
                         </thead>
                         <tbody id="agent-table-body">

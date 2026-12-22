@@ -414,7 +414,7 @@ body.dark .ws-status-disconnected {
     padding: 6px 12px;
     border: 1px solid var(--border-color);
     border-radius: 5px;
-    background-color: var(--bg-body);
+    background-color: var(--bg-card);
     color: var(--text-primary);
     font-size: 14px;
     outline: none;
@@ -1604,3 +1604,25 @@ body.dark .badge-red { background-color: rgba(127, 29, 29, 0.5); color: #fca5a5;
 .empty-state .empty-btn { display: inline-block; width: auto; margin: 0 4px; vertical-align: baseline; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-card);
     color: var(--text-primary); font-size: 13px; font-weight: 600; cursor: pointer; }
 .empty-state .empty-btn:hover { background: var(--bg-hover); }
+
+/* Trang Tổng quan: cả trang cuộn (không có thanh cuộn riêng của bảng), tiêu đề cột dính trên cùng khi cuộn */
+.table-card.table-card-page { overflow: clip; }
+.table-wrapper.table-wrapper-page { max-height: none; overflow: visible; }
+@media (max-width: 1100px) {
+    .table-wrapper.table-wrapper-page { overflow-x: auto; }
+}
+
+/* Tiêu đề cột bấm để sắp xếp */
+.data-table th[data-sort] { cursor: pointer; user-select: none; white-space: nowrap; }
+.data-table th[data-sort]:hover { color: var(--text-primary); }
+.data-table th.sort-active { color: var(--text-primary); }
+.data-table th.sort-active[data-dir="asc"]::after { content: " ▲"; font-size: 10px; }
+.data-table th.sort-active[data-dir="desc"]::after { content: " ▼"; font-size: 10px; }
+
+/* Thẻ "Agent vượt ngưỡng" bấm được để lọc */
+.card.card-clickable { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
+    margin: 0; transition: border-color 0.15s, box-shadow 0.15s; }
+.card.card-clickable:hover { background-color: var(--bg-card); border-color: #ef4444; }
+.card.card-clickable.active { border-color: #ef4444; box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.2); }
+.card-filter-tag { display: none; color: #ef4444; font-weight: 600; }
+.card.card-clickable.active .card-filter-tag { display: inline; }
